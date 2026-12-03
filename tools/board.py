@@ -33,7 +33,11 @@ QUEUES = (
 )
 
 WIP_LABEL = "fb:wip:{}"
+BLOCKED_LABEL = "fb:blocked"
 MARKER = re.compile(r"<!--\s*fb-team:v1\s+(?P<fields>[^>]*?)\s*-->")
+# The tick's blocked comment carries `Blocked: <reason>` under its marker: the
+# code is the machine-readable half, the sentence below it is for a person.
+BLOCKED = re.compile(r"^Blocked:\s+(?P<reason>\S+)", re.MULTILINE)
 
 
 def names(item: dict) -> list[str]:
@@ -65,6 +69,20 @@ def parse_markers(bodies: list[str]) -> dict[str, dict[str, str]]:
             if role in ROLES:
                 found[role] = fields
     return found
+
+
+def blocked_reason(bodies: list[str]) -> str:
+    """The reason code from the newest `Blocked:` line, or "".
+
+    Only a comment the tick wrote carries one; a task a person blocked by hand
+    has a label and no reason, which reads as blocked with no explanation
+    rather than inventing one.
+    """
+    reason = ""
+    for body in bodies:
+        for match in BLOCKED.finditer(body or ""):
+            reason = match.group("reason")
+    return reason
 
 
 def gh_json(gh: str, *args: str):
@@ -111,24 +129,22 @@ def snapshot_from_gh(gh: str, limit: int) -> dict:
     ) or []
 
     groups = {"issue": issues, "pr": prs}
+    # A claimed task's comments carry its lease; a blocked task's carry the
+    # reason, which is the row a person is looking for.
+    wip_labels = {WIP_LABEL.format(role) for role in ROLES}
+    wanted: list[tuple[str, int]] = []
+    for kind in ("issue", "pr"):
+        for item in groups[kind]:
+            if wip_labels & set(names(item)) or BLOCKED_LABEL in names(item):
+                wanted.append((kind, item["number"]))
+
     comments: dict[str, list[str]] = {}
-    for role in ROLES:
-        label = WIP_LABEL.format(role)
-        for kind in ("issue", "pr"):
-            for item in groups[kind]:
-                if label not in names(item):
-                    continue
-                key = f"{kind}:{item['number']}"
-                if key in comments:
-                    continue
-                sub = "issue" if kind == "issue" else "pr"
-                payload = gh_json(
-                    gh, sub, "view", str(item["number"]), "--json", "comments"
-                ) or {}
-                comments[key] = [
-                    comment.get("body", "")
-                    for comment in payload.get("comments", [])
-                ]
+    for kind, number in wanted:
+        sub = "issue" if kind == "issue" else "pr"
+        payload = gh_json(gh, sub, "view", str(number), "--json", "comments") or {}
+        comments[f"{kind}:{number}"] = [
+            comment.get("body", "") for comment in payload.get("comments", [])
+        ]
 
     return {"repo": repo, "issues": issues, "prs": prs, "comments": comments}
 
@@ -215,9 +231,10 @@ def build(snapshot: dict, now: int, paused: bool) -> dict:
             "number": item.get("number"),
             "title": item.get("title", ""),
             "url": item.get("url", ""),
+            "reason": blocked_reason(comments.get(f"issue:{item.get('number')}", [])),
         }
         for item in groups["issue"]
-        if "fb:blocked" in names(item)
+        if BLOCKED_LABEL in names(item)
     ]
     blocked.sort(key=lambda row: row.get("number") or 0)
 
@@ -263,7 +280,11 @@ def render_text(board: dict) -> str:
         )
     for row in board["blocked"]:
         lines.append(
-            f"blocked task=issue/{row['number']} title={row['title']}"
+            "blocked task=issue/{number} title={title} reason={reason}".format(
+                number=row["number"],
+                title=row["title"],
+                reason=row["reason"] or "-",
+            )
         )
     if not board["wip"]:
         lines.append("wip=-")
@@ -329,7 +350,8 @@ def render_markdown(board: dict) -> str:
     lines += ["", "## Blocked", ""]
     if board["blocked"]:
         for row in board["blocked"]:
-            lines.append(f"- #{row['number']} {cell(row['title'])}")
+            reason = f" — `{row['reason']}`" if row["reason"] else ""
+            lines.append(f"- #{row['number']} {cell(row['title'])}{reason}")
     else:
         lines.append("Nothing waits on a person.")
     lines.append("")

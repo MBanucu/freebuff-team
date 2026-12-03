@@ -48,6 +48,13 @@ public final class BoardTest {
             + " queue=fb:review agent=reviewer@host-1 until=1764800240 -->\\nclaimed again.\"}"
             + "]";
 
+    /** #9 was blocked by the tick, so its comment names the reason. */
+    private static final String COMMENTS_9 = "["
+            + "{\"body\": \"<!-- fb-team:v1 kind=event role=- object=issue/9"
+            + " queue=- agent=builder@host-1 until=0 -->\\nBlocked: brief-refused - no retry"
+            + " can fix this.\"}"
+            + "]";
+
     private BoardTest() {
     }
 
@@ -55,6 +62,7 @@ public final class BoardTest {
         List<Board.Item> items = Board.items(ISSUES);
         Map<Integer, String> comments = new HashMap<>();
         comments.put(7, COMMENTS_7);
+        comments.put(9, COMMENTS_9);
         Board.Snapshot snapshot = Board.compute(items, comments, NOW);
 
         check("the screen has the five queues", snapshot.queues.size() == 5);
@@ -75,11 +83,18 @@ public final class BoardTest {
         check("a claim without a marker is not live", stale.remaining == -1 && stale.agent.isEmpty());
         check("the unknown lease leads the list", snapshot.leases.get(0).object.equals("pr/8"));
 
+        check("a blocked task is its own row", snapshot.blocked.size() == 2
+                && snapshot.blocked.get(0).number == 5 && snapshot.blocked.get(1).number == 9);
+        check("a blocked task carries its reason",
+                snapshot.blocked.get(1).reason.equals("brief-refused")
+                        && snapshot.blocked.get(0).reason.isEmpty());
+
         String text = Board.render("team/demo", "12:00:00", snapshot);
         contains("the screen names every queue", text, "fb:ready");
         contains("the screen names every queue", text, "fb:approved");
         contains("the screen shows minutes left", text, "4 min left");
         contains("the screen shows a missing marker", text, "no lease marker");
+        contains("the screen shows a blocked reason", text, "brief-refused");
         contains("the screen says it is read-only", text, "read-only");
 
         // An expired lease renders as expired, not as zero minutes left.

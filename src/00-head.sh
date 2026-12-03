@@ -22,6 +22,7 @@
 #     marker, agent_id, claim_field, default_queue, paused
 #     claim, release_claim, reconcile, wip_count, first_number, starved
 #     planner_lease, planner_hold, planner_release, planner_busy
+#     live_session, missing_tool, refusal_reason, blocked_hint, block_claim
 #     next_task, dispatch, launch, tick_run, cmd_tick
 #   the loop [src/40-run.sh]
 #     cmd_run
@@ -42,6 +43,7 @@ LABEL_READY='fb:ready'
 LABEL_CHANGES='fb:changes'
 LABEL_REVIEW='fb:review'
 LABEL_APPROVED='fb:approved'
+LABEL_BLOCKED='fb:blocked'
 LABEL_WIP='fb:wip'
 
 # The marker every comment this tool writes starts with. A reader greps for it;
@@ -83,6 +85,9 @@ AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
 # Per-invocation state, set by tick's parser.
 DRY_RUN=no
 NO_PLAN=no
+# The supervisor's own words on a failed launch, set by `launch` and read by
+# `refusal_reason`. Empty when the launch failed before the supervisor ran.
+LAUNCH_SAID=''
 
 die() {
     printf '%s: %s\n' "$PROG" "$*" >&2
