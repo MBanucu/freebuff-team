@@ -22,7 +22,8 @@
 #     marker, agent_id, claim_field, default_queue, paused
 #     claim, release_claim, reconcile, wip_count, first_number, starved
 #     planner_lease, planner_hold, planner_release, planner_busy
-#     next_task, dispatch, launch, tick_run, cmd_tick
+#     json_str, iso_at, loop_write, next_task, dispatch
+#     launch_reason, launch_message, launch, tick_run, cmd_tick
 #   the loop [src/40-run.sh]
 #     cmd_run
 #   the other commands [src/50-commands.sh]
@@ -127,3 +128,29 @@ opt_value() {
     esac
     printf '%s' "$2"
 }
+
+# The loop's own report, `.team/loop.json`: what this process and its last tick
+# did. It is written for a reader, never read back by a decision, so a missing
+# or stale file costs one tick and nothing else.
+LOOP_STARTED=$(iso)
+LOOP_PID=$$
+LOOP_TICK_AT=''
+LOOP_TICK_STATE=''
+LOOP_DISPATCHED=0
+LOOP_BACKOFF_SECONDS=0
+LOOP_BACKOFF_UNTIL=''
+LOOP_BACKOFF_REASON=''
+LOOP_ATTEMPT_ROLE=''
+LOOP_ATTEMPT_TASK=''
+LOOP_ATTEMPT_NAME=''
+LOOP_ATTEMPT_RESULT=''
+LOOP_ATTEMPT_REASON=''
+LOOP_ATTEMPT_MESSAGE=''
+LOOP_OK_AT=''
+LOOP_OK_ROLE=''
+LOOP_OK_TASK=''
+LOOP_OK_RESULT=''
+# The supervisor's last launch: its output and exit status are what the report
+# quotes when a dispatch was refused.
+LAUNCH_OUT=''
+LAUNCH_RC=0

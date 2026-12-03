@@ -126,6 +126,12 @@ set_head() {
     printf '%s\n' "$3" >"$GH_STATE/$dir/$2/head"
 }
 
+# have_python: whether the area can read `status`, which is the python3 half of
+# the tool. An area that asks is skipped rather than failed without it.
+have_python() {
+    command -v "${FB_TEAM_PYTHON:-python3}" >/dev/null 2>&1
+}
+
 launches() {
     if [ -f "$FAKE_DIR/supervisor.log" ]; then
         wc -l <"$FAKE_DIR/supervisor.log" | tr -d ' '

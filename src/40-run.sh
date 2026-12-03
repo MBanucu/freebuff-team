@@ -50,6 +50,9 @@ cmd_run() {
     if [ -n "$max_ticks" ]; then
         is_num "$max_ticks" || die "--max-ticks needs a number, not $max_ticks"
     fi
+    # The tick writes the report, and the report names the window a refusal
+    # waits for: the flag has to reach it.
+    BACKOFF=$backoff
 
     # A bare `exit` from the trap runs no other command, so the loop's last
     # line is not repeated on the way out.

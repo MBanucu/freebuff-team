@@ -18,6 +18,7 @@ assert_contains "$AREA: dry run names the task" "$out" 'would-dispatch role=buil
 assert_eq "$AREA: dry run leaves the queue" "$(labels_of issue 12)" 'fb:ready'
 assert_eq "$AREA: dry run launches nothing" "$(launches)" '0'
 check "$AREA: dry run writes no brief" test ! -f '.team/briefs/builder-issue-12.md'
+check "$AREA: dry run writes no report" test ! -f '.team/loop.json'
 
 # --- a real tick claims, briefs and launches ------------------------------
 out=$(fbteam tick --no-plan)
@@ -30,6 +31,25 @@ assert_contains "$AREA: claim marker" "$(comments_of issue 12)" 'kind=claim role
 assert_contains "$AREA: lease written" "$(comments_of issue 12)" 'until='
 check "$AREA: brief written" test -s '.team/briefs/builder-issue-12.md'
 assert_contains "$AREA: brief is the charter" "$(cat '.team/briefs/builder-issue-12.md')" 'You are the builder'
+
+# --- the tick reports what it did -----------------------------------------
+report=$(cat .team/loop.json)
+assert_contains "$AREA: report is versioned" "$report" '"v": 1'
+assert_contains "$AREA: report state" "$report" '"state": "ok"'
+assert_contains "$AREA: report counted the dispatch" "$report" '"dispatched": 1'
+assert_contains "$AREA: report records the dispatch" "$report" '"last_ok": {"at": '
+assert_contains "$AREA: last_ok names the task" "$report" '"task": "issue/12"'
+assert_contains "$AREA: last_ok names the result" "$report" '"result": "dispatched"'
+check "$AREA: no half-written report" test -z "$(ls -A .team | grep '^loop\.json\.' || true)"
+if have_python; then
+    check "$AREA: report parses" "$PYTHON" -c \
+        'import json,sys; d=json.load(open(sys.argv[1])); assert d["v"]==1, d; assert d["tick"]["state"]=="ok", d["tick"]; assert d["tick"]["dispatched"]==1, d["tick"]; assert d["last_ok"]["task"]=="issue/12", d["last_ok"]; assert d["last_ok"]["result"]=="dispatched", d["last_ok"]' \
+        .team/loop.json
+    out=$(fbteam status)
+    assert_contains "$AREA: status shows the loop" "$out" 'loop state=ok'
+else
+    printf '  skip tick: no python3 (report parse, status)\n' >&2
+fi
 
 # A second tick sees the live claim and does not dispatch the same work.
 out=$(fbteam tick --no-plan)
@@ -45,6 +65,33 @@ assert_contains "$AREA: one slot filled" "$out" 'live=1/1 dispatched=1'
 assert_contains "$AREA: oldest issue first" "$(cat "$FAKE_DIR/supervisor.log")" '--issue 12'
 assert_eq "$AREA: only one launch" "$(launches)" '1'
 assert_eq "$AREA: the second issue waits" "$(labels_of issue 13)" 'fb:ready'
+
+# --- a refused launch is reported in the supervisor's own words -------------
+scene 'refused dispatch'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE=strike
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_eq "$AREA: refusal is a failed tick" "$RC" '2'
+report=$(cat .team/loop.json)
+assert_contains "$AREA: refusal is a backoff tick" "$report" '"state": "backoff"'
+assert_contains "$AREA: backoff names its reason" "$report" '"reason": "dispatch-refused"'
+assert_contains "$AREA: backoff names the next attempt" "$report" '"until": "'
+assert_contains "$AREA: attempt is the builder task" "$report" '"task": "issue/12"'
+assert_contains "$AREA: attempt says it was refused" "$report" '"result": "refused"'
+assert_contains "$AREA: attempt quotes the supervisor reason" "$report" '"reason": "strike"'
+assert_contains "$AREA: attempt quotes the supervisor sentence" "$report" \
+    '"message": "refusing to launch: strike"'
+unset FAKE_SUPERVISOR_REFUSE
+if have_python; then
+    out=$(fbteam status)
+    assert_contains "$AREA: status shows the refusal" "$out" \
+        'loop state=backoff reason=dispatch-refused until='
+    assert_contains "$AREA: status shows the attempt" "$out" \
+        'attempt=builder issue/12 refused:strike'
+else
+    printf '  skip tick: no python3 (status)\n' >&2
+fi
 
 # --- an approved pull request outranks a queued issue ---------------------
 scene 'priority'

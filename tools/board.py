@@ -10,6 +10,10 @@ what a JSON parser is for and what bash is worst at.
 
 `--input` takes a snapshot instead of asking GitHub, so the suite and a person
 reviewing a change can render the same board without a network.
+
+Besides the GitHub snapshot, the board reads one local file: `.team/loop.json`,
+the report the last tick left about itself. It is a read of a report, not a
+second source of truth for the queues.
 """
 
 from __future__ import annotations
@@ -133,6 +137,21 @@ def snapshot_from_gh(gh: str, limit: int) -> dict:
     return {"repo": repo, "issues": issues, "prs": prs, "comments": comments}
 
 
+def read_loop(team_dir: Path) -> dict | None:
+    """The loop's own report, or None when it has not written one.
+
+    `.team/loop.json` is a report, not a decision: an absent file means no
+    loop has ticked here, and an unreadable one is treated the same way — the
+    next tick replaces it anyway.
+    """
+    path = team_dir / "loop.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def load_snapshot(path: Path) -> dict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -149,7 +168,7 @@ def load_snapshot(path: Path) -> dict:
     return payload
 
 
-def build(snapshot: dict, now: int, paused: bool) -> dict:
+def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> dict:
     groups = {
         "issue": snapshot.get("issues") or [],
         "pr": snapshot.get("prs") or [],
@@ -221,7 +240,7 @@ def build(snapshot: dict, now: int, paused: bool) -> dict:
     ]
     blocked.sort(key=lambda row: row.get("number") or 0)
 
-    return {
+    board = {
         "repo": snapshot.get("repo", ""),
         "paused": paused,
         "generated": datetime.fromtimestamp(now, timezone.utc).strftime(
@@ -231,12 +250,47 @@ def build(snapshot: dict, now: int, paused: bool) -> dict:
         "wip": wip,
         "blocked": blocked,
     }
+    # An absent report is a fact (no loop has ticked here), so it is left out of
+    # the JSON rather than rendered as an invented empty object.
+    if loop is not None:
+        board["loop"] = loop
+    return board
+
+
+def loop_line(loop: dict | None) -> str:
+    """The one `loop ...` line `status` and the board render.
+
+    It reads the tick the loop last wrote: its state, the backoff window when a
+    dispatch was refused, and the attempt that failed. With no report there is
+    no loop to describe, and `not-running` says exactly that.
+    """
+    if not loop:
+        return "loop state=not-running"
+    tick = loop.get("tick") or {}
+    parts = [f"loop state={tick.get('state') or 'unknown'}"]
+    backoff = loop.get("backoff") or {}
+    if backoff.get("reason"):
+        parts.append(f"reason={backoff['reason']}")
+    if backoff.get("until"):
+        parts.append(f"until={backoff['until']}")
+    attempt = loop.get("attempt") or {}
+    if attempt.get("role"):
+        parts.append(
+            "attempt={} {} {}:{}".format(
+                attempt.get("role"),
+                attempt.get("task") or "-",
+                attempt.get("result") or "refused",
+                attempt.get("reason") or "-",
+            )
+        )
+    return " ".join(parts)
 
 
 def render_text(board: dict) -> str:
     lines = [
         f"repo={board['repo'] or '-'}",
         f"paused={'yes' if board['paused'] else 'no'}",
+        loop_line(board.get("loop")),
         f"generated={board['generated']}",
     ]
     for queue in board["queues"]:
@@ -285,6 +339,8 @@ def render_markdown(board: dict) -> str:
         "# Team board",
         "",
         f"`{board['repo'] or '-'}` · paused: {paused} · {board['generated']}",
+        "",
+        loop_line(board.get("loop")),
         "",
         "Goal: [VISION.md](VISION.md) · rules: [docs/protocol.md](docs/protocol.md)",
         "",
@@ -355,7 +411,7 @@ def main(argv: list[str]) -> int:
         else snapshot_from_gh(args.gh, args.limit)
     )
     now = args.now if args.now is not None else int(datetime.now(timezone.utc).timestamp())
-    board = build(snapshot, now, paused)
+    board = build(snapshot, now, paused, read_loop(Path(args.team_dir)))
 
     if args.format == "json":
         print(json.dumps(board, indent=2, sort_keys=True))

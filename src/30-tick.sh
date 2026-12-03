@@ -161,6 +161,63 @@ planner_busy() {
     [ "$until" -gt "$(now)" ]
 }
 
+# The loop's report. `.team/loop.json` is what the last tick did, for a reader
+# who only has `status`: the process, when it last ticked, whether that tick
+# dispatched or was refused, and the supervisor's own words for a refusal. It
+# is rewritten every tick and nothing reads it back; delete it and the next
+# tick puts a new one in its place.
+
+json_str() { # string -> the same text, escaped for a JSON string body
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\t'/\\t}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    printf '%s' "$s"
+}
+
+iso_at() { # epoch -> the UTC timestamp iso() prints for the same instant
+    date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+        date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# loop_write: compose the report from the LOOP_* state and replace the old file
+# in one `mv`. A reader sees the previous tick or this one, never half of each.
+loop_write() {
+    local file="$TEAM_DIR/loop.json" tmp="$TEAM_DIR/loop.json.$$"
+    local tick backoff='' attempt='' last_ok=''
+
+    # --dry-run promises to change nothing, and a report is a change.
+    [ "$DRY_RUN" = no ] || return 0
+    mkdir -p "$TEAM_DIR" || return 0
+
+    tick=$(printf '{"at": "%s", "state": "%s", "dispatched": %s}' \
+        "$(json_str "$LOOP_TICK_AT")" "$(json_str "$LOOP_TICK_STATE")" "$LOOP_DISPATCHED")
+    if [ -n "$LOOP_BACKOFF_REASON" ]; then
+        backoff=$(printf ', "backoff": {"seconds": %s, "until": "%s", "reason": "%s"}' \
+            "$LOOP_BACKOFF_SECONDS" "$(json_str "$LOOP_BACKOFF_UNTIL")" \
+            "$(json_str "$LOOP_BACKOFF_REASON")")
+    fi
+    if [ -n "$LOOP_ATTEMPT_ROLE" ]; then
+        attempt=$(printf ', "attempt": {"role": "%s", "task": "%s", "name": "%s", "result": "%s", "reason": "%s", "message": "%s"}' \
+            "$(json_str "$LOOP_ATTEMPT_ROLE")" "$(json_str "$LOOP_ATTEMPT_TASK")" \
+            "$(json_str "$LOOP_ATTEMPT_NAME")" "$(json_str "$LOOP_ATTEMPT_RESULT")" \
+            "$(json_str "$LOOP_ATTEMPT_REASON")" "$(json_str "$LOOP_ATTEMPT_MESSAGE")")
+    fi
+    if [ -n "$LOOP_OK_AT" ]; then
+        last_ok=$(printf ', "last_ok": {"at": "%s", "role": "%s", "task": "%s", "result": "%s"}' \
+            "$(json_str "$LOOP_OK_AT")" "$(json_str "$LOOP_OK_ROLE")" \
+            "$(json_str "$LOOP_OK_TASK")" "$(json_str "$LOOP_OK_RESULT")")
+    fi
+    printf '{"v": 1, "pid": %s, "started": "%s", "tick": %s%s%s%s}\n' \
+        "$LOOP_PID" "$(json_str "$LOOP_STARTED")" "$tick" "$backoff" "$attempt" "$last_ok" \
+        >"$tmp" && mv -f -- "$tmp" "$file" || {
+        rm -f -- "$tmp"
+        note "loop=unwritten file=$file"
+    }
+}
+
 # next_task ROLE -> "kind|number|queue", or nothing. The delimiter is `|`
 # because a label contains a colon.
 next_task() {
@@ -247,9 +304,19 @@ dispatch() {
         claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
     fi
     if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base"; then
+        LOOP_OK_AT=$(iso)
+        LOOP_OK_ROLE=$role
+        LOOP_OK_TASK=$obj
+        LOOP_OK_RESULT=dispatched
         say "dispatch=ok role=$role task=$obj name=$name"
         return 0
     fi
+    LOOP_ATTEMPT_ROLE=$role
+    LOOP_ATTEMPT_TASK=$obj
+    LOOP_ATTEMPT_NAME=$name
+    LOOP_ATTEMPT_RESULT=refused
+    LOOP_ATTEMPT_REASON=$(launch_reason)
+    LOOP_ATTEMPT_MESSAGE=$(launch_message)
     if [ "$kind" = plan ]; then
         planner_release
     else
@@ -259,26 +326,57 @@ dispatch() {
     return 1
 }
 
+# launch_reason: the `reason=` the supervisor named on its `launch=no` line,
+# or the fact that it did not name one. The report never guesses a reason the
+# supervisor did not give.
+launch_reason() {
+    local reason=''
+    reason=$(printf '%s\n' "$LAUNCH_OUT" | tr -d '\r' | awk '
+        /launch=no/ {
+            for (i = 1; i <= NF; i++)
+                if (index($i, "reason=") == 1) { print substr($i, 8); exit }
+        }')
+    if [ -z "$reason" ]; then
+        if [ "$LAUNCH_RC" -eq 127 ]; then
+            reason=missing
+        else
+            reason=refused
+        fi
+    fi
+    printf '%s' "$reason"
+}
+
+# launch_message: the supervisor's own sentence, which is what a person reads in
+# `launch=no ...` output. Its last non-empty line is the closest thing to one.
+launch_message() {
+    local line=''
+    line=$(printf '%s\n' "$LAUNCH_OUT" | tr -d '\r' | awk 'NF { last = $0 } END { print last }')
+    [ -n "$line" ] || line="supervisor=missing cmd=$SUPERVISOR"
+    printf '%s' "$line"
+}
+
 launch() { # role issue name branch brief title base
     local role=$1 issue=$2 name=$3 branch=$4 brief=$5 title=$6 base=$7
-    local rc=0 out
     local args=(start --issue "$issue" --name "$name" --branch "$branch" --base "$base" --task-file "$brief" --title "$title" --no-gh)
 
+    LAUNCH_OUT=''
+    LAUNCH_RC=0
     have "$SUPERVISOR" || {
         note "supervisor=missing cmd=$SUPERVISOR (FB_TEAM_SUPERVISOR names the binary)"
+        LAUNCH_RC=127
         return 127
     }
     if [ "$AUTO_STOP" = 1 ]; then
         args+=(--auto-stop)
     fi
-    out=$("$SUPERVISOR" "${args[@]}" 2>&1) || rc=$?
-    if [ -n "$out" ]; then
-        printf '%s\n' "$out" | sed 's/^/  /' >&2
+    LAUNCH_OUT=$("$SUPERVISOR" "${args[@]}" 2>&1) || LAUNCH_RC=$?
+    if [ -n "$LAUNCH_OUT" ]; then
+        printf '%s\n' "$LAUNCH_OUT" | sed 's/^/  /' >&2
     fi
-    if [ "$rc" -ne 0 ]; then
-        note "supervisor=refused role=$role task=$issue rc=$rc$(printf '%s' "$out" | grep -m1 'launch=no' | sed 's/^/ /' || true)"
+    if [ "$LAUNCH_RC" -ne 0 ]; then
+        note "supervisor=refused role=$role task=$issue rc=$LAUNCH_RC$(printf '%s' "$LAUNCH_OUT" | grep -m1 'launch=no' | sed 's/^/ /' || true)"
     fi
-    return "$rc"
+    return "$LAUNCH_RC"
 }
 
 tick_run() { # max_parallel lease_minutes
@@ -287,13 +385,20 @@ tick_run() { # max_parallel lease_minutes
 
     gh_require
     repo=$(repo_slug)
+    LOOP_TICK_AT=$(iso)
+    LOOP_TICK_STATE=ok
+    LOOP_DISPATCHED=0
+    LOOP_BACKOFF_REASON=''
     if paused; then
+        LOOP_TICK_STATE=skipped
+        loop_write
         say "tick=skipped reason=paused repo=$repo"
         return 0
     fi
     reconcile
     live=$(wip_count)
     if [ "$live" -ge "$max" ]; then
+        loop_write
         say "tick=idle repo=$repo live=$live/$max dispatched=0 reason=full"
         return 0
     fi
@@ -321,6 +426,16 @@ tick_run() { # max_parallel lease_minutes
             break
         fi
     done
+    LOOP_DISPATCHED=$dispatched
+    if [ "$refused" -ne 0 ]; then
+        # The window is what `run` will wait with --backoff, so the report names
+        # it: a refusal and the next attempt belong on the same line.
+        LOOP_TICK_STATE=backoff
+        LOOP_BACKOFF_SECONDS=$BACKOFF
+        LOOP_BACKOFF_UNTIL=$(iso_at $(( $(now) + BACKOFF )))
+        LOOP_BACKOFF_REASON=dispatch-refused
+    fi
+    loop_write
     say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched"
     [ "$refused" -eq 0 ] || return 2
     return 0
