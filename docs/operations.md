@@ -97,11 +97,11 @@ role, and a role with no `--gap` and no default keeps today's behavior.
 The vendor allows one concurrent session per model and a smaller account-wide
 cap, so four agents asking for the default model is one slot and a refusal, not
 four slots of work. `--model ROLE:NAME` (repeatable, comma-separated; or
-`FB_TEAM_MODELS='builder=…,reviewer=…'`) passes the name through to the
+`FB_TEAM_MODELS='builder:…,reviewer:…'`) passes the name through to the
 supervisor's `--model`:
 
 ```
-fb-team run --model builder=Fast --model reviewer=Slow --model integrator=Fast
+fb-team run --model builder:Fast --model reviewer:Slow --model integrator:Fast
 ```
 
 The dispatch line names what it used (`dispatch=ok role=builder ... model=Fast`),

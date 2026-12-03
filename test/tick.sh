@@ -113,7 +113,7 @@ assert_contains "$AREA: the refusal names the roles" "$OUT" 'unknown role nope'
 scene 'model per role'
 make_pr 7 'Board renderer' fb:review
 make_issue 12 'Add the board' fb:ready
-out=$(fbteam tick --no-plan --max-parallel 2 --model reviewer=Fast --model builder=Slow)
+out=$(fbteam tick --no-plan --max-parallel 2 --model reviewer:Fast --model builder:Slow)
 assert_contains "$AREA: the reviewer's model is named" "$out" \
     'dispatch=ok role=reviewer task=pr/7 name=reviewer-pr-7 retry=0 model=Fast'
 assert_contains "$AREA: the builder's model is named" "$out" \
