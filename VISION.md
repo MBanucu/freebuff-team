@@ -38,10 +38,18 @@ it, with these properties:
 7. **Watchable from a phone.** A person who is not at a keyboard can see what
    the team is doing *now*: the queues, the live leases with their remaining
    time, and the stream of claims, releases and results, as an Android app that
-   reads the same GitHub state this document describes. The board is a viewer
-   with no server and no second source of truth: it never labels, comments,
-   approves, merges or dispatches. If the app and the website disagree, the
-   website is right, and the app is the bug.
+   reads the same GitHub state this document describes.
+
+   The app shows two things and keeps them apart. **Work** — queues, leases,
+   claims, results — comes from GitHub and nowhere else: the app never labels,
+   comments, approves, merges or dispatches, and if the app and the website
+   disagree, the website is right and the app is the bug. **The machine** —
+   which sessions exist, what each is doing, which slot is free, the reason a
+   launch was refused, and the loop's own backoff line — comes from the
+   supervisor's read-only endpoint, because it is not on GitHub and never will
+   be. That pane is labelled and read-only, it is never mistaken for
+   coordination state, and when the supervisor cannot be reached the app says so
+   instead of showing stale sessions as live.
 
 ## How "improvement" is judged
 
