@@ -184,6 +184,34 @@ EOF
 out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
 assert_absent "$AREA: an unreadable reset is not drawn" "$out" 'paused-role'
 
+# --- change rounds and blocked pull requests (#2) ------------------------
+# protocol.md puts `fb:changes` on a pull request and `fb:blocked` on either, so
+# a board that reads issues only hides the task a builder picks up first.
+cat >"$TMP/change-round.json" <<'EOF'
+{"repo":"team/demo",
+ "issues":[{"number":9,"title":"Pick a license","url":"u","labels":[{"name":"fb:blocked"}]}],
+ "prs":[{"number":7,"title":"Change round","url":"u","labels":[{"name":"fb:changes"}]},
+        {"number":8,"title":"Needs a decision","url":"u","labels":[{"name":"fb:blocked"}]}],
+ "comments":{}}
+EOF
+out=$("$PYTHON" "$board" --format text --input "$TMP/change-round.json" --now "$NOW")
+assert_contains "$AREA: a change round is a pull request" "$out" \
+    'queue role=builder label=fb:changes kind=pr count=1 oldest=7'
+assert_contains "$AREA: a blocked pull request is drawn" "$out" \
+    'blocked task=pr/8 title=Needs a decision'
+assert_contains "$AREA: a blocked issue keeps its shape" "$out" \
+    'blocked task=issue/9 title=Pick a license'
+
+out=$("$PYTHON" "$board" --format markdown --input "$TMP/change-round.json" --now "$NOW")
+assert_contains "$AREA: markdown lists the blocked issue" "$out" '#9 Pick a license'
+assert_contains "$AREA: markdown lists the blocked pull request" "$out" '#8 Needs a decision'
+
+out=$("$PYTHON" "$board" --format json --input "$TMP/change-round.json" --now "$NOW")
+printf '%s' "$out" >"$TMP/change-round-board.json"
+check "$AREA: json names the blocked pull request" "$PYTHON" -c \
+    'import json,sys; d=json.load(open(sys.argv[1])); rows={(r["kind"],r["number"]) for r in d["blocked"]}; assert rows=={("issue",9),("pr",8)}, rows' \
+    "$TMP/change-round-board.json"
+
 # --- errors --------------------------------------------------------------
 run_tool "$PYTHON" "$board" --format text --input "$TMP/absent.json"
 assert_eq "$AREA: missing snapshot exits" "$RC" '1'
