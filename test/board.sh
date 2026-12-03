@@ -57,15 +57,18 @@ EOF
 cat >"$GH_STATE/json/issue-list.json" <<'EOF'
 [
   {"number": 12, "title": "Add the board", "url": "https://example.invalid/12",
-   "labels": [{"name": "fb:wip:builder"}], "updatedAt": "2026-12-03T09:00:00Z"},
+   "labels": [{"name": "fb:wip:builder"}], "createdAt": "2026-12-03T07:00:00Z",
+   "updatedAt": "2026-12-03T09:00:00Z"},
   {"number": 9, "title": "Pick a license", "url": "https://example.invalid/9",
-   "labels": [{"name": "fb:blocked"}], "updatedAt": "2026-12-03T08:00:00Z"}
+   "labels": [{"name": "fb:blocked"}], "createdAt": "2026-12-01T08:00:00Z",
+   "updatedAt": "2026-12-03T08:00:00Z"}
 ]
 EOF
 cat >"$GH_STATE/json/pr-list.json" <<'EOF'
 [
   {"number": 7, "title": "Board renderer", "url": "https://example.invalid/7",
-   "labels": [{"name": "fb:review"}], "isDraft": false, "updatedAt": "2026-12-03T09:10:00Z"}
+   "labels": [{"name": "fb:review"}], "isDraft": false,
+   "createdAt": "2026-12-03T09:05:00Z", "updatedAt": "2026-12-03T09:10:00Z"}
 ]
 EOF
 # The lease clock is pinned with --now, so the assertion is a number rather
@@ -90,6 +93,35 @@ assert_contains "$AREA: gh queue" "$out" 'queue role=reviewer label=fb:review ki
 assert_contains "$AREA: gh lease" "$out" 'wip role=builder task=issue/12 agent=builder@host-1'
 assert_contains "$AREA: gh lease clock" "$out" 'remaining=20m'
 assert_contains "$AREA: gh blocked reason" "$out" 'blocked task=issue/9 title=Pick a license reason=brief-refused'
+
+# --- oldest= is the object the tick picks ---------------------------------
+# The queue is oldest first in exactly one place: the board's `oldest=` and the
+# tick's `next_task` have to name the same object, or the board lies. Both read
+# the same three issues, one through the fake's `number createdAt` template and
+# one through its `--json` snapshot.
+rm -rf "$GH_STATE/issues/12" "$GH_STATE/issues/9"
+make_issue 31 'First filed' fb:ready
+make_issue 32 'Second filed' fb:ready
+make_issue 33 'Third filed' fb:ready
+set_created issue 31 '2026-12-03T00:01:00Z'
+set_created issue 32 '2026-12-03T00:02:00Z'
+set_created issue 33 '2026-12-03T00:03:00Z'
+cat >"$GH_STATE/json/issue-list.json" <<'EOF'
+[
+  {"number": 33, "title": "Third filed", "url": "https://example.invalid/33",
+   "labels": [{"name": "fb:ready"}], "createdAt": "2026-12-03T00:03:00Z"},
+  {"number": 32, "title": "Second filed", "url": "https://example.invalid/32",
+   "labels": [{"name": "fb:ready"}], "createdAt": "2026-12-03T00:02:00Z"},
+  {"number": 31, "title": "First filed", "url": "https://example.invalid/31",
+   "labels": [{"name": "fb:ready"}], "createdAt": "2026-12-03T00:01:00Z"}
+]
+EOF
+out=$("$PYTHON" "$board" --format text --now "$GH_NOW")
+assert_contains "$AREA: oldest is the issue filed first" "$out" \
+    'queue role=builder label=fb:ready kind=issue count=3 oldest=31'
+run_tool fbteam tick --dry-run --no-plan
+assert_contains "$AREA: the tick picks the board's oldest" "$OUT" \
+    'would-dispatch role=builder task=issue/31'
 
 # --- the loop's report, which is local rather than GitHub state -----------
 mkdir -p .team

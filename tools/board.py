@@ -118,7 +118,7 @@ def snapshot_from_gh(gh: str, limit: int) -> dict:
         "--limit",
         str(limit),
         "--json",
-        "number,title,url,labels,updatedAt",
+        "number,title,url,labels,updatedAt,createdAt",
     ) or []
     prs = gh_json(
         gh,
@@ -129,7 +129,7 @@ def snapshot_from_gh(gh: str, limit: int) -> dict:
         "--limit",
         str(limit),
         "--json",
-        "number,title,url,labels,updatedAt,isDraft",
+        "number,title,url,labels,updatedAt,createdAt,isDraft",
     ) or []
 
     groups = {"issue": issues, "pr": prs}
@@ -193,9 +193,13 @@ def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> d
 
     queues = []
     for role, label, kind, meaning in QUEUES:
+        # Oldest first, the same rule the tick uses to pick: createdAt
+        # ascending, then number, so `oldest=` is the object the next tick
+        # takes. A board that sorts by number and a queue that serves anything
+        # else is a board a person cannot trust.
         hits = sorted(
             (item for item in groups[kind] if label in names(item)),
-            key=lambda item: item.get("number", 0),
+            key=lambda item: (item.get("createdAt") or "", item.get("number") or 0),
         )
         queues.append(
             {

@@ -172,7 +172,7 @@ LOOP_OK_RESULT=''
 # rate-limited gh costs a tick, not a session. The two places that must fail
 # loudly are `gh_require` (nothing can be dispatched without a repository) and
 # a mutation that would otherwise record a claim the tool cannot see.
-TPL_NUMBERS='{{range .}}{{.number}}{{"\n"}}{{end}}'
+TPL_NUMBERS='{{range .}}{{.number}} {{.createdAt}}{{"\n"}}{{end}}'
 TPL_NAMES='{{range .}}{{.name}}{{"\n"}}{{end}}'
 TPL_TITLE='{{.title}}'
 TPL_BODIES='{{range .comments}}{{.body}}{{"\n<!-- fb-team:sep -->\n"}}{{end}}'
@@ -188,23 +188,33 @@ repo_slug() {
     "$GH" repo view --json nameWithOwner --template '{{.nameWithOwner}}'
 }
 
-# numbers KIND LABEL -> one number per line. KIND is `issue` or `pr`, which are
-# different gh subcommands: `issue list` never returns a pull request.
+# numbers KIND LABEL -> one number per line, oldest first. KIND is `issue` or
+# `pr`, which are different gh subcommands: `issue list` never returns a pull
+# request.
+#
+# gh answers newest first, and a queue is oldest first, so the order is asked
+# for rather than trusted: every caller reads the first line as "the next task",
+# and the board's `oldest=` has to name the same object. createdAt is the
+# protocol's rule (the oldest task is the one someone filed first); number is
+# the tie-break, so two objects created in the same second still come out in a
+# stable, lowest-first order.
 numbers() {
-    local kind=$1 label=$2
+    local kind=$1 label=$2 raw
     case $kind in
         issue)
-            "$GH" issue list --label "$label" --state open --limit 100 \
-                --json number --template "$TPL_NUMBERS"
+            raw=$("$GH" issue list --label "$label" --state open --limit 100 \
+                --json number,createdAt --template "$TPL_NUMBERS")
             ;;
         pr)
-            "$GH" pr list --label "$label" --state open --limit 100 \
-                --json number --template "$TPL_NUMBERS"
+            raw=$("$GH" pr list --label "$label" --state open --limit 100 \
+                --json number,createdAt --template "$TPL_NUMBERS")
             ;;
         *)
             die "numbers: unknown kind $kind"
             ;;
     esac
+    [ -n "$raw" ] || return 0
+    printf '%s\n' "$raw" | LC_ALL=C sort -k2,2 -k1,1n | awk '{ print $1 }'
 }
 
 title_of() {
