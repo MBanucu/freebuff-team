@@ -84,12 +84,25 @@ make_pr() {
     _make_object prs "$n" "$title" "$@"
 }
 
+# _created_now: an ISO creation time from a per-state counter, so "created in
+# this order" is a fact the fake can answer: the first object made in a scene
+# is the oldest. A test that needs another date calls set_created.
+_created_now() {
+    local seq=0
+    [ -f "$GH_STATE/created-seq" ] && seq=$(cat "$GH_STATE/created-seq")
+    seq=$(( seq + 1 ))
+    printf '%s\n' "$seq" >"$GH_STATE/created-seq"
+    date -u -d "@$(( 1764800000 + seq * 60 ))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+        date -u -r "$(( 1764800000 + seq * 60 ))" +%Y-%m-%dT%H:%M:%SZ
+}
+
 _make_object() {
     local dir=$1 n=$2 title=$3 label
     shift 3
     mkdir -p "$GH_STATE/$dir/$n"
     printf '%s\n' "$title" >"$GH_STATE/$dir/$n/title"
     printf 'open\n' >"$GH_STATE/$dir/$n/state"
+    _created_now >"$GH_STATE/$dir/$n/created"
     : >"$GH_STATE/$dir/$n/labels"
     : >"$GH_STATE/$dir/$n/comments"
     printf 'fb/head\n' >"$GH_STATE/$dir/$n/head"
@@ -117,6 +130,13 @@ run_tool() {
     OUT=$("$@" 2>&1)
     # shellcheck disable=SC2034
     RC=$?
+}
+
+# set_created KIND NUMBER ISO -> when the fake says the object was created.
+set_created() {
+    local dir='issues'
+    if [ "$1" = pr ]; then dir='prs'; fi
+    printf '%s\n' "$3" >"$GH_STATE/$dir/$2/created"
 }
 
 # set_head KIND NUMBER REF -> the branch a fake pull request is pushed from.

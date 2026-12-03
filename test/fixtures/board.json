@@ -7,6 +7,7 @@
       "title": "Add the board",
       "url": "https://example.invalid/12",
       "labels": [{"name": "fb:ready"}],
+      "createdAt": "2026-12-03T07:00:00Z",
       "updatedAt": "2026-12-03T09:00:00Z"
     },
     {
@@ -14,6 +15,7 @@
       "title": "Pick a license",
       "url": "https://example.invalid/9",
       "labels": [{"name": "fb:blocked"}],
+      "createdAt": "2026-12-01T08:00:00Z",
       "updatedAt": "2026-12-03T08:00:00Z"
     }
   ],
@@ -24,6 +26,7 @@
       "url": "https://example.invalid/7",
       "labels": [{"name": "fb:review"}, {"name": "fb:wip:reviewer"}],
       "isDraft": false,
+      "createdAt": "2026-12-03T09:05:00Z",
       "updatedAt": "2026-12-03T09:10:00Z"
     }
   ],

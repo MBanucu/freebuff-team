@@ -82,14 +82,18 @@ case $cmd in
                     esac
                 done
                 if [ "$template" = yes ]; then
+                    # `number createdAt`, newest first, which is what real gh
+                    # answers: a test that asserts a dispatch order has to see
+                    # the newest task on the first line the fake prints.
                     for d in "$dir"/*; do
                         [ -d "$d" ] || continue
                         [ "$(cat "$d/state")" = open ] || continue
                         if [ -n "$label" ]; then
                             grep -qxF -- "$label" "$d/labels" || continue
                         fi
-                        basename "$d"
-                    done | sort -n
+                        printf '%s %s\n' "$(basename "$d")" \
+                            "$(cat "$d/created" 2>/dev/null || printf '1970-01-01T00:00:00Z')"
+                    done | LC_ALL=C sort -k2,2r -k1,1nr
                 elif [ "$json" = yes ]; then
                     key=issue-list
                     [ "$cmd" = pr ] && key=pr-list
@@ -193,6 +197,7 @@ PY
                 mkdir -p "$d"
                 printf '%s\n' "$title" >"$d/title"
                 printf 'open\n' >"$d/state"
+                date -u +%Y-%m-%dT%H:%M:%SZ >"$d/created"
                 : >"$d/labels"
                 : >"$d/comments"
                 for label in "${labels[@]}"; do

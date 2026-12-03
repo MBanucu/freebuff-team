@@ -68,6 +68,23 @@ assert_contains "$AREA: oldest issue first" "$(cat "$FAKE_DIR/supervisor.log")" 
 assert_eq "$AREA: only one launch" "$(launches)" '1'
 assert_eq "$AREA: the second issue waits" "$(labels_of issue 13)" 'fb:ready'
 
+# --- the queue is oldest first, not the newest the fake gh answers first ---
+# gh answers newest first, so a tick that took the first line would dispatch
+# whatever was filed last and starve the work a person filed first.
+scene 'oldest first'
+make_issue 12 'First filed' fb:ready
+make_issue 13 'Second filed' fb:ready
+make_issue 14 'Third filed' fb:ready
+for _ in 1 2 3; do
+    fbteam tick --no-plan --max-parallel 9 >/dev/null
+done
+assert_eq "$AREA: three issues created in order dispatch in that order" \
+    "$(sed -n 's/.*--issue \([0-9][0-9]*\) .*/\1/p' "$FAKE_DIR/supervisor.log" | tr '\n' ' ')" \
+    '12 13 14 '
+assert_contains "$AREA: the queue read asks for the creation time" \
+    "$(cat "$GH_STATE/gh.log")" \
+    'issue list --label fb:ready --state open --limit 100 --json number,createdAt'
+
 # --- a refused launch is reported in the supervisor's own words -------------
 scene 'refused dispatch'
 make_issue 12 'Add the board' fb:ready
