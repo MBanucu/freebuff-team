@@ -30,6 +30,9 @@
   "comments": {
     "pr:7": [
       "<!-- fb-team:v1 kind=claim role=reviewer object=pr/7 queue=fb:review agent=reviewer@host-1 until=1764800240 -->\nreviewer claimed this task."
+    ],
+    "issue:9": [
+      "<!-- fb-team:v1 kind=event role=- object=issue/9 queue=- agent=builder@host-1 until=0 -->\nBlocked: brief-refused — no retry can fix this. A person can reword the issue so the brief reads differently."
     ]
   }
 }

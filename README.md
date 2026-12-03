@@ -226,7 +226,10 @@ protocol; there is no config file.
 - **The lease.** The only clock. A crashed session costs a task at most one
   lease (90 minutes by default).
 - **Claim before launch, release on failure.** A refused or missing supervisor
-  leaves no claim behind; the tick exits 2 and `run` backs off.
+  leaves no claim behind; the tick exits 2 and `run` backs off. A refusal no
+  retry can fix — Freebuff already refused the brief, the branch or worktree is
+  a leftover nobody is running, a preflight tool is missing — ends the task as
+  `fb:blocked` with one comment naming the fix, instead of a loop.
 - **`--max-parallel`** (default 2) caps live sessions. On a phone, two is
   already ambitious.
 - **The planner is last.** It runs only when nothing is queued and nobody is
