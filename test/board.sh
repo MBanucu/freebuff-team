@@ -148,6 +148,41 @@ check "$AREA: json carries the report" "$PYTHON" -c \
 rm -f .team/loop.json
 out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
 assert_contains "$AREA: an absent report is not-running" "$out" 'loop state=not-running'
+assert_absent "$AREA: no pause line without a pause" "$out" 'paused-role'
+
+# --- a role an answer paused (#31) ----------------------------------------
+cat >.team/loop.json <<'EOF'
+{"v": 1,
+ "tick": {"at": "2025-12-03T22:00:00Z", "state": "backoff", "dispatched": 0},
+ "paused": {"role": "reviewer", "until": "2025-12-04T00:00:00Z"}}
+EOF
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: a paused role is named" "$out" \
+    'paused-role role=reviewer until=2025-12-04T00:00:00Z reason=vendor-strike'
+
+out=$("$PYTHON" "$board" --format markdown --input "$fixture" --now "$NOW")
+assert_contains "$AREA: markdown names the paused role" "$out" \
+    'Role `reviewer` is paused by a vendor strike until 2025-12-04T00:00:00Z.'
+
+out=$("$PYTHON" "$board" --format json --input "$fixture" --now "$NOW")
+printf '%s' "$out" >"$TMP/paused-board.json"
+check "$AREA: json carries the pause" "$PYTHON" -c \
+    'import json,sys; d=json.load(open(sys.argv[1])); assert d["paused_role"]=={"role":"reviewer","until":"2025-12-04T00:00:00Z"}, d.get("paused_role")' \
+    "$TMP/paused-board.json"
+
+# A pause that already reset, or one the file wrote badly, is not drawn.
+cat >.team/loop.json <<'EOF'
+{"v": 1, "tick": {"state": "idle"},
+ "paused": {"role": "reviewer", "until": "2025-12-03T00:00:00Z"}}
+EOF
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_absent "$AREA: a reset pause is not drawn" "$out" 'paused-role'
+cat >.team/loop.json <<'EOF'
+{"v": 1, "tick": {"state": "idle"},
+ "paused": {"role": "reviewer", "until": "soon"}}
+EOF
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_absent "$AREA: an unreadable reset is not drawn" "$out" 'paused-role'
 
 # --- errors --------------------------------------------------------------
 run_tool "$PYTHON" "$board" --format text --input "$TMP/absent.json"
