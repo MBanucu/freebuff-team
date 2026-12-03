@@ -233,6 +233,29 @@ check "$AREA: json names the blocked pull request" "$PYTHON" -c \
     'import json,sys; d=json.load(open(sys.argv[1])); rows={(r["kind"],r["number"]) for r in d["blocked"]}; assert rows=={("issue",9),("pr",8)}, rows' \
     "$TMP/change-round-board.json"
 
+# --- a role inside its dispatch gap (#38) --------------------------------
+# The tick skipped the role; without this line an empty queue reads as idle.
+printf '%s\n' "$((NOW - 60))" >.team/last-dispatch-reviewer
+printf '%s\n' "$((NOW - 2000))" >.team/last-dispatch-builder
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: a waiting role is named" "$out" 'gap role=reviewer wait=1740s'
+assert_absent "$AREA: a role past its gap is not named" "$out" 'gap role=builder'
+assert_absent "$AREA: a role with no gap is not named" "$out" 'gap role=integrator'
+out=$(FB_TEAM_GAPS='reviewer=120,builder=0' "$PYTHON" "$board" \
+    --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: a configured gap is read" "$out" 'gap role=reviewer wait=60s'
+assert_absent "$AREA: a disabled gap is not named" "$out" 'gap role=builder'
+out=$("$PYTHON" "$board" --format markdown --input "$fixture" --now "$NOW")
+assert_contains "$AREA: markdown names the wait" "$out" 'Waiting on a gap: reviewer 1740s'
+out=$("$PYTHON" "$board" --format json --input "$fixture" --now "$NOW")
+printf '%s' "$out" >"$TMP/gap-board.json"
+check "$AREA: json carries the gap" "$PYTHON" -c \
+    'import json,sys; d=json.load(open(sys.argv[1])); rows=d["gaps"]; assert len(rows)==1 and rows[0]["role"]=="reviewer" and rows[0]["wait_seconds"]==1740, rows' \
+    "$TMP/gap-board.json"
+rm -f .team/last-dispatch-reviewer .team/last-dispatch-builder
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_absent "$AREA: no file means no gap line" "$out" 'gap role='
+
 # --- errors --------------------------------------------------------------
 run_tool "$PYTHON" "$board" --format text --input "$TMP/absent.json"
 assert_eq "$AREA: missing snapshot exits" "$RC" '1'
