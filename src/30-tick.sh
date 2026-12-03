@@ -104,6 +104,31 @@ gap_parse() {
     done
 }
 
+model_parse() { # ROLE:NAME[,ROLE:NAME] -> append to MODELS
+    local spec=$1 pair role name known x
+    [ -n "$spec" ] || die '--model needs ROLE:NAME'
+    for pair in ${spec//,/ }; do
+        role=${pair%%:*}
+        name=${pair#*:}
+        [ "$role" != "$pair" ] || die "--model needs ROLE:NAME, not $pair"
+        [ -n "$name" ] || die "--model: $role needs a model name"
+        known=''
+        for x in $ROLES; do [ "$x" = "$role" ] && known=1; done
+        [ -n "$known" ] || die "--model: unknown role $role (one of: $ROLES)"
+        MODELS+=" $role:$name"
+    done
+}
+
+model_for() { # role -> the model it dispatches on, or nothing; last match wins
+    local role=$1 pair found=''
+    for pair in $MODELS; do
+        [ "${pair%%:*}" = "$role" ] || continue
+        found=${pair#*:}
+    done
+    [ -n "$found" ] && printf '%s' "$found"
+    return 0
+}
+
 gap_file() {
     printf '%s/last-dispatch-%s' "$TEAM_DIR" "$1"
 }
@@ -486,7 +511,8 @@ next_task() {
 dispatch() {
     local role=$1 kind=$2 n=$3 queue=$4 lease=$5
     local obj agent until name branch brief title reason=''
-    local base=$BASE push_to='' retried=0
+    local base=$BASE push_to='' retried=0 model
+    model=$(model_for "$role")
 
     until=$(( $(now) + lease * 60 ))
     if [ "$kind" = plan ]; then
@@ -516,7 +542,7 @@ dispatch() {
     fi
 
     if [ "$DRY_RUN" = yes ]; then
-        say "would-dispatch role=$role task=$obj name=$name branch=$branch base=$base queue=${queue:--}"
+        say "would-dispatch role=$role task=$obj name=$name branch=$branch base=$base queue=${queue:--}${model:+ model=$model}"
         return 0
     fi
 
@@ -535,12 +561,12 @@ dispatch() {
         else
             claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
         fi
-        if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base"; then
+        if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base" "$model"; then
             LOOP_OK_AT=$(iso)
             LOOP_OK_ROLE=$role
             LOOP_OK_TASK=$obj
             LOOP_OK_RESULT=dispatched
-            say "dispatch=ok role=$role task=$obj name=$name retry=$retried"
+            say "dispatch=ok role=$role task=$obj name=$name retry=$retried${model:+ model=$model}"
             return 0
         fi
         # The attempt is the report's record of this failure: a terminal
@@ -621,10 +647,11 @@ launch_message() {
     printf '%s' "$line"
 }
 
-launch() { # role issue name branch brief title base
-    local role=$1 issue=$2 name=$3 branch=$4 brief=$5 title=$6 base=$7
+launch() { # role issue name branch brief title base [model]
+    local role=$1 issue=$2 name=$3 branch=$4 brief=$5 title=$6 base=$7 model=${8:-}
     local rc=0 out
     local args=(start --issue "$issue" --name "$name" --branch "$branch" --base "$base" --task-file "$brief" --title "$title" --no-gh)
+    [ -z "$model" ] || args+=(--model "$model")
 
     LAUNCH_SAID=''
     LAUNCH_RC=0
@@ -817,6 +844,10 @@ cmd_tick() {
                 ;;
             --gap)
                 gap_parse $(opt_value "$@")
+                shift 2
+                ;;
+            --model)
+                model_parse $(opt_value "$@")
                 shift 2
                 ;;
             --roles)

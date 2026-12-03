@@ -92,6 +92,23 @@ process respects it too; a role whose gap has not elapsed is skipped and the
 tick names it (`gap=reviewer wait=1740s`). `--gap ROLE=0` turns it off for that
 role, and a role with no `--gap` and no default keeps today's behavior.
 
+### One model per role
+
+The vendor allows one concurrent session per model and a smaller account-wide
+cap, so four agents asking for the default model is one slot and a refusal, not
+four slots of work. `--model ROLE:NAME` (repeatable, comma-separated; or
+`FB_TEAM_MODELS='builder:…,reviewer:…'`) passes the name through to the
+supervisor's `--model`:
+
+```
+fb-team run --model builder:Fast --model reviewer:Slow --model integrator:Fast
+```
+
+The dispatch line names what it used (`dispatch=ok role=builder ... model=Fast`),
+so a log answers "which model was that". A role with no entry keeps the
+client's own default: no model name is invented here, and the picker still owns
+the names.
+
 ## Reading the board
 
 `fb-team status` prints one line per queue and per claim, and one for the

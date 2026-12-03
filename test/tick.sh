@@ -107,6 +107,34 @@ run_tool fbteam tick --no-plan --gap nope=60
 assert_eq "$AREA: an unknown role is refused" "$RC" '1'
 assert_contains "$AREA: the refusal names the roles" "$OUT" 'unknown role nope'
 
+# --- a role can launch on its own model (#15) ----------------------------
+# One concurrent session per model is the vendor's rule, so two roles on two
+# models are what makes two slots parallel at all.
+scene 'model per role'
+make_pr 7 'Board renderer' fb:review
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 2 --model reviewer:Fast --model builder:Slow)
+assert_contains "$AREA: the reviewer's model is named" "$out" \
+    'dispatch=ok role=reviewer task=pr/7 name=reviewer-pr-7 retry=0 model=Fast'
+assert_contains "$AREA: the builder's model is named" "$out" \
+    'dispatch=ok role=builder task=issue/12 name=builder-issue-12 retry=0 model=Slow'
+assert_contains "$AREA: the model reaches the supervisor" \
+    "$(cat "$FAKE_DIR/supervisor.log")" '--model Fast'
+assert_contains "$AREA: the other model reaches it too" \
+    "$(cat "$FAKE_DIR/supervisor.log")" '--model Slow'
+run_tool fbteam tick --no-plan --model nope:Fast
+assert_eq "$AREA: an unknown model role is refused" "$RC" '1'
+assert_contains "$AREA: the model refusal names the roles" "$OUT" 'unknown role nope'
+
+# A role with no entry keeps the client's default: no --model in its argv.
+scene 'model default'
+make_issue 13 'Add the board' fb:ready
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: no model is invented" "$out" 'dispatch=ok role=builder task=issue/13'
+assert_absent "$AREA: no --model without an entry" "$out" 'model='
+assert_absent "$AREA: the argv keeps the default" \
+    "$(cat "$FAKE_DIR/supervisor.log")" '--model'
+
 # Two approvals do not take both slots while a build is queued.
 scene 'fair slots approvals'
 make_pr 7 'First landed' fb:approved
