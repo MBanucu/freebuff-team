@@ -132,7 +132,8 @@ cmd_ask() {
     [ -n "$text" ] ||
         die "ask: a request is required, for example: $PROG ask 'make the board show leases'"
     valid_role "$role" || die "ask: unknown role: $role (roles: $ROLES)"
-    agent=$(agent_id "$role")
+    DISPATCH_GEN=$(( DISPATCH_GEN + 1 ))
+    agent=$(agent_id "$role" "$DISPATCH_GEN")
     name="ask-$(now)"
     branch="fb/ask/$name"
     brief="$TEAM_DIR/briefs/$name.md"
