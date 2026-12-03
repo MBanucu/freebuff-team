@@ -35,6 +35,13 @@ it, with these properties:
 6. **Small enough to run on a phone.** The loop is one bash file, one optional
    Python file and `gh`; it has to be as usable on a Termux checkout as on a
    server.
+7. **Watchable from a phone.** A person who is not at a keyboard can see what
+   the team is doing *now*: the queues, the live leases with their remaining
+   time, and the stream of claims, releases and results, as an Android app that
+   reads the same GitHub state this document describes. The board is a viewer
+   with no server and no second source of truth: it never labels, comments,
+   approves, merges or dispatches. If the app and the website disagree, the
+   website is right, and the app is the bug.
 
 ## How "improvement" is judged
 
@@ -73,4 +80,5 @@ nothing else has to be restarted.
   them.
 - Autonomy over money. Hours, strikes and the vendor's limits are facts the
   loop backs off from, not budgets it decides.
-- A web UI. GitHub is the UI.
+- A general web UI, and any board that writes. GitHub is the UI; the phone
+  board in point 7 is a read-only view of it.
