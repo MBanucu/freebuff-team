@@ -87,6 +87,26 @@ out=$(fbteam tick --no-plan --max-parallel 1)
 assert_contains "$AREA: one slot still reviews first" "$out" 'dispatched=1 roles=reviewer'
 assert_eq "$AREA: the build waits for the next tick" "$(labels_of issue 12)" 'fb:ready'
 
+# --- a role's launches are spaced (#29) ----------------------------------
+# Three reviewer briefs in fifteen minutes were refused as one message sent
+# over and over, so the reviewer's dispatches are 1800 s apart by default.
+scene 'gap'
+make_pr 7 'Board renderer' fb:review
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 2 --gap reviewer=1800)
+assert_contains "$AREA: the first review dispatches" "$out" 'dispatched=2 roles=reviewer,builder'
+check "$AREA: the dispatch is remembered" test -s .team/last-dispatch-reviewer
+# A second review in the same quarter hour is the burst that drew the strike.
+make_pr 8 'Board renderer, second' fb:review
+out=$(fbteam tick --no-plan --max-parallel 3)
+assert_contains "$AREA: the default gap holds for a new process" "$out" 'gap=reviewer wait='
+assert_eq "$AREA: the second review waits" "$(labels_of pr 8)" 'fb:review'
+out=$(fbteam tick --no-plan --max-parallel 3 --gap reviewer=0)
+assert_contains "$AREA: --gap ROLE=0 turns the gap off" "$out" 'dispatch=ok role=reviewer task=pr/8'
+run_tool fbteam tick --no-plan --gap nope=60
+assert_eq "$AREA: an unknown role is refused" "$RC" '1'
+assert_contains "$AREA: the refusal names the roles" "$OUT" 'unknown role nope'
+
 # Two approvals do not take both slots while a build is queued.
 scene 'fair slots approvals'
 make_pr 7 'First landed' fb:approved

@@ -75,6 +75,23 @@ If the account is out of hours, the loop keeps ticking and keeps being refused.
 That is intentional: it costs nothing, and the next day's reset picks the queue
 up unchanged. If you would rather it stop, `fb-team pause out of hours`.
 
+### Spacing a role's dispatches
+
+A role's brief is its charter plus the task, so two dispatches in the same
+quarter hour read to the vendor as one message sent over and over — that is
+what drew the strike on 2026-12-03 (three reviewer briefs in fifteen minutes).
+`--gap ROLE=SECONDS` (repeatable, comma-separated) keeps a role's launches
+apart, and the `reviewer` default is 1800 s:
+
+```
+fb-team tick --gap reviewer=1800 --gap builder=60
+```
+
+The last dispatch of each role is kept in `.team/last-dispatch-ROLE`, so a new
+process respects it too; a role whose gap has not elapsed is skipped and the
+tick names it (`gap=reviewer wait=1740s`). `--gap ROLE=0` turns it off for that
+role, and a role with no `--gap` and no default keeps today's behavior.
+
 ## Reading the board
 
 `fb-team status` prints one line per queue and per claim, and one for the

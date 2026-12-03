@@ -11,6 +11,7 @@ comment is a message, a pull request is a deliverable, VISION.md is the goal.
         create the queue labels (idempotent; creates no issue)
 
   $PROG tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]
+            [--gap ROLE=SECONDS]
         one round: release expired leases, then claim and dispatch queued work
 
   $PROG run [--interval S] [--max-ticks N] [--backoff S] [tick flags]
@@ -65,7 +66,7 @@ usage_for() {
             printf 'usage: %s init [--dry-run]\n\nCreate the label set in this repository. Nothing else: the loop needs no\nissue of its own, because the tasks are the issues. Idempotent.\n' "$PROG"
             ;;
         tick)
-            printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off.\n' "$PROG"
+            printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--gap ROLE=SECONDS] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off. --gap spaces a\nrole\x27s dispatches: the reviewer waits 1800 s by default, because three\nreviewer briefs in fifteen minutes were refused as one message sent over and\nover, and a role whose last dispatch is younger than its gap waits for the\nnext tick (the line says gap=ROLE wait=NS).\n' "$PROG"
             ;;
         run)
             printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\n' "$PROG"
