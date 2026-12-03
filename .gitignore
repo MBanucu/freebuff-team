@@ -10,6 +10,10 @@ session.cast
 session.cast.*
 *.cast.gz
 
+# The phone board's APK and its intermediate classes: built by android/build.sh,
+# rebuilt from android/src on any machine with a builder and an SDK.
+android/build/
+
 # Editor, Python and OS noise.
 *.swp
 .DS_Store

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The phone board is one activity and no library: no AndroidX, no Compose, no
+  Gradle. `android/build.sh` links this manifest with aapt2 and compiles the
+  sources against android.jar, so what ships is exactly what is in android/src.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.freebuff.board">
+
+    <!-- Reads api.github.com; the app has no other permission and no token. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+
+    <application
+        android:allowBackup="false"
+        android:label="fb-team board"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize"
+            android:exported="true"
+            android:label="fb-team board">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
