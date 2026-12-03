@@ -275,7 +275,38 @@ def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> d
     # the JSON rather than rendered as an invented empty object.
     if loop is not None:
         board["loop"] = loop
+        paused_role = loop_paused_role(loop, now)
+        if paused_role is not None:
+            board["paused_role"] = paused_role
     return board
+
+
+def loop_paused_role(loop: dict | None, now: int) -> dict | None:
+    """The role a vendor strike paused, while the pause still stands (#31).
+
+    `loop.json` writes `paused: {role, until}`. A missing role, an `until` that
+    is not an ISO UTC timestamp, or one already behind us is not a fact the
+    board should draw: the file is replaced by the next tick and the role
+    resumes on its own.
+    """
+    paused = (loop or {}).get("paused")
+    if not isinstance(paused, dict):
+        return None
+    role = paused.get("role")
+    until = paused.get("until")
+    if not isinstance(role, str) or not role.strip():
+        return None
+    if not isinstance(until, str):
+        return None
+    try:
+        when = datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+    if when.timestamp() <= now:
+        return None
+    return {"role": role.strip(), "until": until}
 
 
 def loop_line(loop: dict | None) -> str:
@@ -312,8 +343,15 @@ def render_text(board: dict) -> str:
         f"repo={board['repo'] or '-'}",
         f"paused={'yes' if board['paused'] else 'no'}",
         loop_line(board.get("loop")),
-        f"generated={board['generated']}",
     ]
+    paused_role = board.get("paused_role")
+    if paused_role:
+        lines.append(
+            "paused-role role={role} until={until} reason=vendor-strike".format(
+                role=paused_role["role"], until=paused_role["until"]
+            )
+        )
+    lines.append(f"generated={board['generated']}")
     for queue in board["queues"]:
         oldest = queue["oldest"] if queue["oldest"] is not None else "-"
         lines.append(
@@ -367,6 +405,16 @@ def render_markdown(board: dict) -> str:
         "",
         loop_line(board.get("loop")),
         "",
+    ]
+    paused_role = board.get("paused_role")
+    if paused_role:
+        lines += [
+            "Role `{}` is paused by a vendor strike until {}.".format(
+                paused_role["role"], paused_role["until"]
+            ),
+            "",
+        ]
+    lines += [
         "Goal: [VISION.md](VISION.md) · rules: [docs/protocol.md](docs/protocol.md)",
         "",
         "## Queues",

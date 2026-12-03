@@ -104,6 +104,16 @@ loop state=backoff reason=dispatch-refused until=2026-12-03T14:17:11Z attempt=bu
 file is a report, not a decision: no tick reads it, deleting it costs one tick,
 and it is replaced by `mv` so a reader never sees it half-written.
 
+When a vendor strike paused a role, the same report carries the pause and the
+board and `status` draw it under the loop line, so an empty queue has a reason:
+
+```
+paused-role role=reviewer until=2026-12-04T00:00:00Z reason=vendor-strike
+```
+
+The line is left out when the reset time has passed or cannot be read: a pause
+that no longer stands is not a fact worth drawing.
+
 The `reason=` code is `-` for a task a person blocked by hand, and one of
 `branch-exists`, `worktree-exists` or `missing-tool` for one the tick blocked
 after a refusal (see [Recovery](#recovery)).
