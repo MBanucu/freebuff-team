@@ -1049,12 +1049,46 @@ launch() { # role issue name branch brief title base
     return "$rc"
 }
 
+refresh_main() {
+    # Refresh main before each tick so a merge is actually running (#13).
+    # Fast-forward only when the tree is clean and strictly behind; otherwise
+    # say so once and keep going with what we have.
+    local root
+    root=$(git rev-parse --show-toplevel 2>/dev/null || printf '.')
+    if ! git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        return 0
+    fi
+    if [ -n "$(git -C "$root" status --porcelain 2>/dev/null)" ]; then
+        say "main=stale reason=dirty-tree (not fast-forwarding)"
+        return 0
+    fi
+    if ! git -C "$root" fetch origin main >/dev/null 2>&1; then
+        say "main=stale reason=fetch-failed"
+        return 0
+    fi
+    if git -C "$root" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+        if ! git -C "$root" rev-parse --verify origin/main >/dev/null 2>&1; then
+            return 0
+        fi
+        if [ "$(git -C "$root" rev-parse HEAD)" != "$(git -C "$root" rev-parse origin/main)" ]; then
+            if git -C "$root" merge --ff-only origin/main >/dev/null 2>&1; then
+                say "main=refreshed to=$(git -C "$root" rev-parse --short HEAD)"
+            else
+                say "main=stale reason=not-fast-forward"
+            fi
+        fi
+    else
+        say "main=stale reason=local-commits"
+    fi
+}
+
 tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
     local concurrent_refused=0 backoff_seconds=$BACKOFF
 
     gh_require
+    refresh_main
     repo=$(repo_slug)
     LOOP_TICK_AT=$(iso)
     LOOP_TICK_STATE=ok
