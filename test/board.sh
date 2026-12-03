@@ -91,6 +91,32 @@ assert_contains "$AREA: gh lease" "$out" 'wip role=builder task=issue/12 agent=b
 assert_contains "$AREA: gh lease clock" "$out" 'remaining=20m'
 assert_contains "$AREA: gh blocked reason" "$out" 'blocked task=issue/9 title=Pick a license reason=brief-refused'
 
+# --- the loop's report, which is local rather than GitHub state -----------
+mkdir -p .team
+cat >.team/loop.json <<'EOF'
+{"v": 1, "pid": 22993, "started": "2026-12-03T13:50:00Z",
+ "tick": {"at": "2026-12-03T14:02:11Z", "state": "backoff", "dispatched": 0},
+ "backoff": {"seconds": 900, "until": "2026-12-03T14:17:11Z", "reason": "dispatch-refused"},
+ "attempt": {"role": "builder", "task": "issue/2", "name": "builder-issue-2", "result": "refused", "reason": "brief-refused", "message": "refusing a brief Freebuff already refused"},
+ "last_ok": {"at": "2026-12-03T12:05:00Z", "role": "builder", "task": "issue/3", "result": "dispatched"}}
+EOF
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: loop line" "$out" \
+    'loop state=backoff reason=dispatch-refused until=2026-12-03T14:17:11Z attempt=builder issue/2 refused:brief-refused'
+
+out=$("$PYTHON" "$board" --format markdown --input "$fixture" --now "$NOW")
+assert_contains "$AREA: markdown loop line" "$out" 'loop state=backoff reason=dispatch-refused'
+
+out=$("$PYTHON" "$board" --format json --input "$fixture" --now "$NOW")
+printf '%s' "$out" >"$TMP/loop-board.json"
+check "$AREA: json carries the report" "$PYTHON" -c \
+    'import json,sys; d=json.load(open(sys.argv[1])); assert d["loop"]["tick"]["state"]=="backoff", d.get("loop"); assert d["loop"]["attempt"]["message"].startswith("refusing a brief"), d["loop"]' \
+    "$TMP/loop-board.json"
+
+rm -f .team/loop.json
+out=$("$PYTHON" "$board" --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: an absent report is not-running" "$out" 'loop state=not-running'
+
 # --- errors --------------------------------------------------------------
 run_tool "$PYTHON" "$board" --format text --input "$TMP/absent.json"
 assert_eq "$AREA: missing snapshot exits" "$RC" '1'

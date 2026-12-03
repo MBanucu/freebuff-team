@@ -10,6 +10,19 @@ scene() {
     printf '  scene: %s\n' "$1" >&2
 }
 
+# --- a loop that has never ticked says so ----------------------------------
+# No report is a fact, not an error: `status` names it and the JSON omits it.
+scene 'no loop report'
+if have_python; then
+    run_tool fbteam status
+    assert_eq "$AREA: status without a report exits 0" "$RC" '0'
+    assert_contains "$AREA: no report is not-running" "$OUT" 'loop state=not-running'
+    run_tool fbteam status --json
+    assert_absent "$AREA: the absent loop has no object" "$OUT" '"loop"'
+else
+    printf '  skip guards: no python3 (status)\n' >&2
+fi
+
 # --- pause stops dispatch and nothing else --------------------------------
 scene 'pause'
 make_issue 12 'Add the board' fb:ready
@@ -22,6 +35,7 @@ run_tool fbteam tick --no-plan
 assert_contains "$AREA: tick skips" "$OUT" 'tick=skipped reason=paused'
 assert_eq "$AREA: nothing launched" "$(launches)" '0'
 assert_eq "$AREA: queue untouched" "$(labels_of issue 12)" 'fb:ready'
+assert_contains "$AREA: a paused tick is reported" "$(cat .team/loop.json)" '"state": "skipped"'
 
 run_tool fbteam resume
 assert_eq "$AREA: resume exits 0" "$RC" '0'
@@ -41,6 +55,18 @@ assert_eq "$AREA: refusal is a failed tick" "$RC" '2'
 assert_contains "$AREA: refusal reported" "$OUT" 'dispatch=no role=builder task=issue/12'
 assert_eq "$AREA: no wip label" "$(labels_of issue 12)" 'fb:ready'
 assert_contains "$AREA: release reason" "$(comments_of issue 12)" 'launch-failed'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- the report carries the backoff the loop will actually wait -----------
+scene 'refused run'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE=strike
+export FAKE_SUPERVISOR_REFUSE
+out=$(fbteam run --max-ticks 1 --interval 1 --backoff 42 --no-plan)
+assert_contains "$AREA: the refused run ends" "$out" 'run=done ticks=1'
+assert_contains "$AREA: the report carries the backoff" "$(cat .team/loop.json)" '"seconds": 42'
+assert_contains "$AREA: the report carries the attempt" "$(cat .team/loop.json)" \
+    '"message": "refusing to launch: strike"'
 unset FAKE_SUPERVISOR_REFUSE
 
 # --- a missing supervisor is a failed tick, not a stuck claim -------------

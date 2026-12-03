@@ -159,7 +159,7 @@ work when `gh` does not.
 | `fb-team init [--dry-run]` | create the label set; idempotent, creates no issue |
 | `fb-team tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]` | one reconcile + dispatch round |
 | `fb-team run [--interval S] [--max-ticks N] [--backoff S] [tick flags]` | tick forever |
-| `fb-team status [--json\|--markdown]` | queues, leases, blocked tasks (needs `python3`) |
+| `fb-team status [--json\|--markdown]` | queues, leases, blocked tasks and the loop's last tick (needs `python3`) |
 | `fb-team board` | `status --markdown`, for `BOARD.md` |
 | `fb-team brief ROLE TASK` | print the exact brief a dispatch would write |
 | `fb-team ask [--role R] [--base REF] TEXT...` | one session for a request with no issue behind it |

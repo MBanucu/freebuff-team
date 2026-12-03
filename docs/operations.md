@@ -77,11 +77,13 @@ up unchanged. If you would rather it stop, `fb-team pause out of hours`.
 
 ## Reading the board
 
-`fb-team status` prints one line per queue and per claim:
+`fb-team status` prints one line per queue and per claim, and one for the
+loop itself:
 
 ```
 repo=owner/name
 paused=no
+loop state=ok
 queue role=builder label=fb:ready kind=issue count=3 oldest=12
 queue role=builder label=fb:changes kind=pr count=0 oldest=-
 ...
@@ -89,12 +91,26 @@ wip role=builder task=issue/12 agent=builder@phone-4411 remaining=41
 blocked task=issue/9 title=Pick a license reason=brief-refused
 ```
 
+The `loop` line is the last tick's own report, kept in `.team/loop.json`:
+`state=ok` when it finished, `state=skipped` while `PAUSED` holds, and
+`state=backoff` when a launch was refused — with the supervisor's own reason
+and sentence, and the window the loop will wait:
+
+```
+loop state=backoff reason=dispatch-refused until=2026-12-03T14:17:11Z attempt=builder issue/2 refused:brief-refused
+```
+
+`loop state=not-running` means no tick has written on this machine yet. The
+file is a report, not a decision: no tick reads it, deleting it costs one tick,
+and it is replaced by `mv` so a reader never sees it half-written.
+
 The `reason=` code is `-` for a task a person blocked by hand, and one of
 `brief-refused`, `branch-exists`, `worktree-exists` or `missing-tool` for one
 the tick blocked after a refusal (see [Recovery](#recovery)).
 
-`--json` is the same data for a script, `fb-team board > BOARD.md` is the
-Markdown version to commit or paste. The board is a read; it changes nothing.
+`--json` is the same data for a script (`"loop"` is absent when no tick has run),
+`fb-team board > BOARD.md` is the Markdown version to commit or paste. The
+board is a read; it changes nothing.
 
 ## Recovery
 
@@ -143,7 +159,7 @@ no goal is the only failure mode this design cannot detect.
 
 | Variable | Default | What it changes |
 | --- | --- | --- |
-| `FB_TEAM_DIR` | `.team` | where briefs and `PAUSED` live |
+| `FB_TEAM_DIR` | `.team` | where briefs, `PAUSED` and the loop's report live |
 | `FB_TEAM_SUPERVISOR` | `spawn-freebuff-agent` | the launcher binary |
 | `FB_TEAM_GH` | `gh` | the GitHub CLI |
 | `FB_TEAM_PYTHON` | `python3` | the board renderer's interpreter |

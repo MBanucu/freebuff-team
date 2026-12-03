@@ -17,7 +17,8 @@ comment is a message, a pull request is a deliverable, VISION.md is the goal.
         tick forever; a refused launch backs off instead of retrying at once
 
   $PROG status [--json|--markdown]
-        queues, in-flight leases and blocked tasks (needs python3)
+        queues, in-flight leases, blocked tasks and the loop's last tick
+        (needs python3)
 
   $PROG board
         status as Markdown, for BOARD.md
@@ -70,7 +71,7 @@ usage_for() {
             printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\n' "$PROG"
             ;;
         status)
-            printf 'usage: %s status [--json|--markdown]\n\nRead the queues and leases and print them. Read-only, and the only command\nthat needs python3 (tools/board.py).\n' "$PROG"
+            printf 'usage: %s status [--json|--markdown]\n\nRead the queues, the leases and the loop s last report (.team/loop.json) and\nprint them. One `loop ...` line says what the last tick did and why; with no\nreport it reads `loop state=not-running`. Read-only, and the only command\nthat needs python3 (tools/board.py).\n' "$PROG"
             ;;
         brief)
             printf 'usage: %s brief ROLE TASK [--agent ID]\n\nPrint the exact brief a dispatch would write. ROLE is one of: %s.\nTASK is issue/12, pr/7, plan (the planner s round) or a bare issue number.\n' "$PROG" "$ROLES"

@@ -18,6 +18,9 @@ printf '%s\n' "$*" >>"$log"
 
 if [ -n "${FAKE_SUPERVISOR_REFUSE:-}" ]; then
     printf 'launch=no reason=%s\n' "$FAKE_SUPERVISOR_REFUSE"
+    # The sentence a person would read. It is on a second line on purpose: the
+    # tick's report has to quote the supervisor, not repeat its own guess.
+    printf 'refusing to launch: %s\n' "$FAKE_SUPERVISOR_REFUSE" >&2
     exit 2
 fi
 
