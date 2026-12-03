@@ -27,6 +27,27 @@ assert_contains "$AREA: lease remaining" "$out" 'remaining=4m'
 assert_contains "$AREA: blocked row" "$out" 'blocked task=issue/9 title=Pick a license'
 assert_contains "$AREA: blocked reason" "$out" 'blocked task=issue/9 title=Pick a license reason=brief-refused'
 
+# --- which model each role launches on (#36) -----------------------------
+# The board resolves the same environment the tick reads, and never names a
+# model that was not configured.
+out=$(FB_TEAM_MODELS='reviewer:Fast,builder:Slow' "$PYTHON" "$board" \
+    --format text --input "$fixture" --now "$NOW")
+assert_contains "$AREA: a configured model is named" "$out" 'model role=reviewer name=Fast'
+assert_contains "$AREA: a second configured model is named" "$out" 'model role=builder name=Slow'
+assert_contains "$AREA: an unset role reads dash" "$out" 'model role=integrator name=-'
+out=$(FB_TEAM_MODELS='nobody:X' "$PYTHON" "$board" \
+    --format text --input "$fixture" --now "$NOW")
+assert_absent "$AREA: an unknown role names nothing" "$out" 'name=X'
+out=$(FB_TEAM_MODELS='reviewer:Fast' "$PYTHON" "$board" \
+    --format markdown --input "$fixture" --now "$NOW")
+assert_contains "$AREA: markdown names the model" "$out" 'reviewer `Fast`'
+out=$(FB_TEAM_MODELS='reviewer:Fast' "$PYTHON" "$board" \
+    --format json --input "$fixture" --now "$NOW")
+printf '%s' "$out" >"$TMP/models-board.json"
+check "$AREA: json carries the models" "$PYTHON" -c \
+    'import json,sys; d=json.load(open(sys.argv[1])); rows={r["role"]: r["model"] for r in d["models"]}; assert rows["reviewer"]=="Fast" and rows["builder"] is None, rows' \
+    "$TMP/models-board.json"
+
 # PAUSED is the same file the tick reads.
 mkdir -p .team
 : >.team/PAUSED

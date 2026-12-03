@@ -105,9 +105,12 @@ fb-team run --model builder:Fast --model reviewer:Slow --model integrator:Fast
 ```
 
 The dispatch line names what it used (`dispatch=ok role=builder ... model=Fast`),
-so a log answers "which model was that". A role with no entry keeps the
-client's own default: no model name is invented here, and the picker still owns
-the names.
+so a log answers "which model was that". `status` and the board read the same
+`FB_TEAM_MODELS` and print one `model role=NAME` line per role, with `-` where
+the client's default applies — the board cannot see a `--model` flag passed to
+one tick, so the environment is the only place it reads. A role with no entry
+keeps the client's own default: no model name is invented here, and the picker
+still owns the names.
 
 ## Reading the board
 
