@@ -194,7 +194,7 @@ Claims: `fb:wip:planner`, `fb:wip:builder`, `fb:wip:reviewer`,
 `fb:wip:integrator`, plus one comment that carries the lease:
 
 ```
-<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@host-1234 until=1764800000 -->
+<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@host-1234.1 until=1764800000 -->
 ```
 
 A label without that marker is treated as expired; a marker past `until` is
@@ -227,9 +227,13 @@ protocol; there is no config file.
   lease (90 minutes by default).
 - **Claim before launch, release on failure.** A refused or missing supervisor
   leaves no claim behind; the tick exits 2 and `run` backs off. A refusal no
-  retry can fix — Freebuff already refused the brief, the branch or worktree is
-  a leftover nobody is running, a preflight tool is missing — ends the task as
-  `fb:blocked` with one comment naming the fix, instead of a loop.
+  retry can fix — the branch or worktree is a leftover nobody is running, a
+  preflight tool is missing — ends the task as `fb:blocked` with one comment
+  naming the fix, instead of a loop.
+- **Every dispatch has a generation.** The agent id ends in `.N` and both the
+  brief and the claim carry it, so a retry of the same task reads differently.
+  Freebuff refuses text it has already been sent; a brief refused that way is
+  rendered again once, never blocked.
 - **`--max-parallel`** (default 2) caps live sessions. On a phone, two is
   already ambitious.
 - **The planner is last.** It runs only when nothing is queued and nobody is

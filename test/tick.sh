@@ -176,34 +176,69 @@ assert_contains "$AREA: base is the head" "$(cat "$FAKE_DIR/supervisor.log")" '-
 assert_contains "$AREA: push updates the pull request" \
     "$(cat '.team/briefs/builder-pr-7.md')" 'git push -u origin HEAD:fb/builder/issue-12'
 
-# --- a refusal no retry can fix ends the task, once ------------------------
-# The 2026-12-03 case: the supervisor answered every dispatch of issue/2 with
-# the same sentence, the tick re-queued it, and the labels were rewritten every
-# interval. That is a decision for a person, not a delay.
-scene 'terminal refusal'
+# --- a duplicate brief is a retry, not a block ----------------------------
+# The 2026-12-03 case: the supervisor's local guard refused the brief as a
+# repeat of one already sent, and the tick blocked the issue for it. Nothing had
+# reached a session, so the task was never the problem: the text was. The tick
+# renders it again with the next generation, once.
+scene 'brief refused'
 make_issue 2 'Part of #7' fb:ready
-FAKE_SUPERVISOR_REFUSE='refusing a brief Freebuff already refused: rejected as scripted or automated use'
+FAKE_SUPERVISOR_REFUSE='a brief Freebuff already refused: rejected as scripted or automated use'
 export FAKE_SUPERVISOR_REFUSE
 run_tool fbteam tick --no-plan
-assert_eq "$AREA: a permanent refusal fails the tick" "$RC" '2'
-assert_contains "$AREA: the block is named" "$OUT" \
-    'dispatch=blocked role=builder task=issue/2 name=builder-issue-2 reason=brief-refused'
-assert_eq "$AREA: blocked replaces the queue" "$(labels_of issue 2)" 'fb:blocked'
-assert_contains "$AREA: the sentence is quoted verbatim" "$(comments_of issue 2)" \
-    '> launch=no reason=refusing a brief Freebuff already refused: rejected as scripted or automated use'
+assert_eq "$AREA: a refused brief still fails the tick" "$RC" '2'
+assert_contains "$AREA: the retry is logged" "$OUT" \
+    'dispatch=retry role=builder task=issue/2 name=builder-issue-2 reason=brief-refused'
+assert_contains "$AREA: the tick log counts the retry" "$OUT" \
+    'dispatch=no role=builder task=issue/2 name=builder-issue-2 retry=1'
+assert_eq "$AREA: the task stays in its queue" "$(labels_of issue 2)" 'fb:ready'
+assert_absent "$AREA: a refused brief blocks nothing" "$(comments_of issue 2)" 'Blocked:'
+assert_absent "$AREA: a refused brief blocks no label" "$(labels_of issue 2)" 'fb:blocked'
+assert_contains "$AREA: the claim is released" "$(comments_of issue 2)" 'launch-failed'
+assert_eq "$AREA: one retry, not a loop" "$(launches)" '2'
+# Each attempt claims as its own generation, so the marker and the brief agree.
+assert_eq "$AREA: each attempt has its own generation" \
+    "$(grep -o 'agent=builder@[^ ]*' <<<"$(comments_of issue 2)" | sort -u | wc -l | tr -d ' ')" '2'
+# A retry only helps if it reads differently: the two briefs sent are two texts.
+assert_eq "$AREA: two briefs were sent" \
+    "$(wc -l <"$FAKE_DIR/brief-sums" | tr -d ' ')" '2'
+assert_eq "$AREA: the retry rendered a different brief" \
+    "$(sort -u "$FAKE_DIR/brief-sums" | wc -l | tr -d ' ')" '2'
 report=$(cat .team/loop.json)
-assert_contains "$AREA: a block is the reported attempt" "$report" '"result": "blocked"'
-assert_contains "$AREA: the block reason is reported" "$report" '"reason": "brief-refused"'
-assert_contains "$AREA: the fix is named" "$(comments_of issue 2)" 'reword the issue'
-assert_eq "$AREA: one launch" "$(launches)" '1'
-
-out=$(fbteam tick --no-plan)
-assert_contains "$AREA: a blocked task is not dispatched again" "$out" 'dispatched=0'
-assert_eq "$AREA: no second launch" "$(launches)" '1'
-assert_eq "$AREA: still blocked" "$(labels_of issue 2)" 'fb:blocked'
-assert_eq "$AREA: one comment, not one per tick" \
-    "$(grep -c 'Blocked: brief-refused' <<<"$(comments_of issue 2)" || true)" '1'
+assert_contains "$AREA: the retry is the reported attempt" "$report" '"result": "refused"'
+assert_contains "$AREA: the retry quotes the supervisor" "$report" '"message": "refusing to launch: a brief Freebuff already refused: rejected as scripted or automated use"'
 unset FAKE_SUPERVISOR_REFUSE
+
+# --- two dispatches in one process are two briefs ------------------------
+# The bug in #19: `agent_id` carried the loop's pid, so the second dispatch of
+# the same task from the same process rendered the first one's text and was
+# refused as a duplicate. The supervisor here is the vendor's guard: it refuses
+# a text it has already been sent, and nothing else.
+scene 'retry in one loop process'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_DEDUP=1
+FAKE_SUPERVISOR_REFUSE_ONCE=strike
+export FAKE_SUPERVISOR_DEDUP FAKE_SUPERVISOR_REFUSE_ONCE
+out=$(fbteam run --max-ticks 2 --interval 1 --backoff 1 --no-plan)
+assert_contains "$AREA: the first tick is refused" "$out" \
+    'dispatch=no role=builder task=issue/12 name=builder-issue-12 retry=0'
+assert_contains "$AREA: the same task is dispatched again" "$out" \
+    'dispatch=ok role=builder task=issue/12 name=builder-issue-12 retry=0'
+assert_absent "$AREA: the retry is not a duplicate" "$out" 'brief-refused'
+assert_eq "$AREA: two launches, same process" "$(launches)" '2'
+assert_eq "$AREA: the two briefs differ" \
+    "$(sort -u "$FAKE_DIR/brief-sums" | wc -l | tr -d ' ')" '2'
+assert_contains "$AREA: the second dispatch holds the task" \
+    "$(comments_of issue 12)" 'kind=claim role=builder object=issue/12'
+# The guard keeps its job: replaying a brief it already accepted is refused, so
+# the pass above is a different message and not a weakened guard.
+run_tool "$TMP/bin/spawn-freebuff-agent" start --issue 12 --name replay \
+    --branch fb/replay --base main --task-file .team/briefs/builder-issue-12.md \
+    --title replay --no-gh
+assert_eq "$AREA: an identical brief is still refused" "$RC" '2'
+assert_contains "$AREA: the duplicate guard still bites" "$OUT" \
+    'launch=no reason=refusing a brief Freebuff already refused: rejected as scripted or automated use'
+unset FAKE_SUPERVISOR_DEDUP FAKE_SUPERVISOR_REFUSE_ONCE
 
 # --- a vendor limit is still a delay --------------------------------------
 scene 'retryable refusal'

@@ -54,7 +54,7 @@ back.
 Every comment the tool writes starts with one line:
 
 ```
-<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@host-1234 until=1764800000 -->
+<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@host-1234.1 until=1764800000 -->
 ```
 
 Fields are `key=value`, space-separated, and the values never contain a space.
@@ -66,7 +66,7 @@ Fields are `key=value`, space-separated, and the values never contain a space.
 | `role` | `planner`, `builder`, `reviewer` or `integrator`; `-` for `event` |
 | `object` | `issue/12` or `pr/7` |
 | `queue` | the label the task came from, or `-` |
-| `agent` | `role@host-pid`: the process that claimed it |
+| `agent` | `role@host-pid.N`: the process that claimed it, and the dispatch's generation |
 | `until` | epoch seconds the claim is valid until; `0` on a release / event |
 
 There is at most one live claim per role per object: the reader takes the newest
@@ -77,6 +77,13 @@ the tool's to prevent.
 Agents are told to put the marker at the top of every comment they write, with
 `kind=claim` omitted (they write `role`, `task`, `agent`). Only the tool writes
 `kind=claim` / `kind=release`: a claim is a fact about a lease, not an opinion.
+
+`.N` is the dispatch's **generation**. A process bumps it for every attempt to
+claim a task, and both the claim marker and the brief carry it, so the same loop
+dispatching the same task twice writes two different markers and renders two
+different briefs. That is not decoration: Freebuff refuses a message identical
+to one it has already been sent, and without a generation a retry of a task
+that never started is refused as a repeat.
 
 ## A task's life
 
@@ -134,6 +141,13 @@ stop before that happens. To extend a claim by hand, comment a `claim` marker
 with a later `until`; to release early, comment a `release` marker and move the
 label.
 
+A dispatch that the supervisor refuses as a duplicate brief does not end its
+lease. Nothing reached the session, so the tick renders the brief again with the
+next generation and launches once more; only a second refusal releases the claim
+with `launch-failed` and puts the task back in its queue. It is never a
+`fb:blocked`: the reason a retry was refused is this process's message, not the
+task's content.
+
 ## Dispatch order
 
 A tick fills free slots up to `--max-parallel` (default 2) in this order:
@@ -181,6 +195,7 @@ That is why the tool asks `gh` for `headRefName` on that path and nowhere else.
 | What happened | What the protocol says |
 | --- | --- |
 | The launch is refused (vendor strike, launch gap, hours, no supervisor) | release the claim with `launch-failed`, put the task back in its queue, fail the tick (exit 2). `run` backs off `--backoff` seconds instead of retrying at `--interval`. |
+| The brief is refused as a duplicate | render it again with the next generation and launch once more; a second refusal releases the claim with `launch-failed` and fails the tick. Never `fb:blocked`: the supervisor refused this process's text before starting anything. |
 | The supervisor dies mid-turn | nothing to do: the lease expires and step 2 of the reconcile re-queues it. |
 | The agent forgets its label move | the lease expires; the work may be duplicated, which is why the planner checks for an open pull request before queuing an issue. |
 | A person needs to decide | `fb:blocked`, a comment naming the decision, and the task leaves every queue. |

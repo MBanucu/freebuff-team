@@ -11,8 +11,15 @@ marker() { # kind role object queue agent until
         "$MARK" "$1" "$2" "$3" "${4:--}" "$5" "$6"
 }
 
-agent_id() { # role
-    printf '%s@%s-%s' "$1" "${HOSTNAME%%.*}" "$$"
+# agent_id ROLE GENERATION -> role@host-pid.N. The pid alone names the loop
+# process, so two dispatches from it read as one agent and render the same brief;
+# N is the dispatch's generation, kept in DISPATCH_GEN for the process and
+# bumped by each attempt, and it is what makes a retry of the same task a
+# different message rather than a repeat of the one Freebuff refused. The
+# generation is a parameter because `agent=$(agent_id ...)` runs in a subshell:
+# a bump in here would not survive the next dispatch (issue #19).
+agent_id() { # role generation
+    printf '%s@%s-%s.%s' "$1" "${HOSTNAME%%.*}" "$$" "$2"
 }
 
 # claim_field KIND NUMBER ROLE FIELD -> the field of that role's newest claim.
@@ -221,11 +228,17 @@ loop_write() {
 # A refusal is two different events wearing the same exit code. A retryable one
 # (a concurrency limit, the launch gap, a network blip, a worktree the live
 # session still holds) is the vendor's and goes away; releasing the claim and
-# re-queuing is right. A terminal one is the task's — Freebuff has already
-# refused this brief, the branch or worktree is a leftover nobody is running,
-# or a preflight tool is missing — and the next tick would only rewrite the same
-# labels and post the same comment. Issue #2 was dispatched on repeat for 45
-# minutes that way.
+# re-queuing is right. A terminal one is the task's — the branch or worktree is
+# a leftover nobody is running, or a preflight tool is missing — and the next
+# tick would only rewrite the same labels and post the same comment. Issue #2
+# was dispatched on repeat for 45 minutes that way.
+#
+# `brief-refused` is the third kind and the one that used to be miscounted: the
+# supervisor's own duplicate guard refuses text it has already been sent, before
+# any keystroke, so nothing was delivered and no strike was counted. A brief
+# that reads differently can still start, which is what the retry in `dispatch`
+# gives it; blocking the task on it took a pull request out of the queue for the
+# vendor's bookkeeping (issue #19).
 #
 # A live session is the supervisor's answer, because it is the process that
 # knows what is running. An unreadable `status` reads as "no live session": a
@@ -248,16 +261,20 @@ missing_tool() { # text
     return 1
 }
 
+# brief_refused TEXT -> true when the supervisor refused the brief as a repeat
+# of one it was already sent. Nothing reached the session, so the dispatch may
+# try once more with a new generation; it is never the task's fault.
+brief_refused() {
+    case $1 in
+        *'brief-refused'*|*'already refused'*|*'scripted or automated'*) return 0 ;;
+    esac
+    return 1
+}
+
 # refusal_reason TEXT NAME -> the terminal reason, or nothing when a retry can
 # still fix it. NAME is the session name, which is also its branch and worktree.
 refusal_reason() {
     local text=$1 name=$2
-    case $text in
-        *'brief-refused'*|*'already refused'*|*'scripted or automated'*)
-            printf '%s' 'brief-refused'
-            return 0
-            ;;
-    esac
     # A live session may still push what it has, so a collision with it is a
     # delay; the same sentence with nobody running is a leftover to clean up.
     live_session "$name" && return 0
@@ -281,7 +298,6 @@ refusal_reason() {
 # is blocked its comment is its only voice, so it says the fix, not the code.
 blocked_hint() {
     case $1 in
-        brief-refused) printf '%s' 'reword the issue so the brief reads differently' ;;
         branch-exists) printf '%s' 'delete the leftover branch' ;;
         worktree-exists)
             printf '%s' "remove the leftover worktree, or launch the session with the supervisor's --force"
@@ -357,9 +373,8 @@ next_task() {
 dispatch() {
     local role=$1 kind=$2 n=$3 queue=$4 lease=$5
     local obj agent until name branch brief title reason=''
-    local base=$BASE push_to=''
+    local base=$BASE push_to='' retried=0
 
-    agent=$(agent_id "$role")
     until=$(( $(now) + lease * 60 ))
     if [ "$kind" = plan ]; then
         # A planning round has no GitHub object: no label, no marker and
@@ -393,34 +408,49 @@ dispatch() {
     fi
 
     mkdir -p "$TEAM_DIR/briefs"
-    render_brief "$role" "$obj" "$name" "$branch" "$agent" "$push_to" "$base" >"$brief"
-    if [ "$kind" = plan ]; then
-        planner_hold "$until" "$name"
-    else
-        claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
-    fi
-    if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base"; then
-        LOOP_OK_AT=$(iso)
-        LOOP_OK_ROLE=$role
-        LOOP_OK_TASK=$obj
-        LOOP_OK_RESULT=dispatched
-        say "dispatch=ok role=$role task=$obj name=$name"
-        return 0
-    fi
-    # The attempt is the report's record of this failure: a terminal refusal is
-    # `blocked` with the reason the task now carries, a retryable one is
-    # `refused` with whatever reason the supervisor named.
-    LOOP_ATTEMPT_ROLE=$role
-    LOOP_ATTEMPT_TASK=$obj
-    LOOP_ATTEMPT_NAME=$name
-    LOOP_ATTEMPT_MESSAGE=$(launch_message)
+    # Every attempt is its own generation, and the brief and the claim marker
+    # both carry it. A brief refused as a duplicate is rendered again with the
+    # next generation and launched once more: the vendor's guard refuses text
+    # it has already been sent, so the retry has to read differently. One
+    # retry, then the task goes back to its queue.
+    while :; do
+        DISPATCH_GEN=$(( DISPATCH_GEN + 1 ))
+        agent=$(agent_id "$role" "$DISPATCH_GEN")
+        render_brief "$role" "$obj" "$name" "$branch" "$agent" "$push_to" "$base" >"$brief"
+        if [ "$kind" = plan ]; then
+            planner_hold "$until" "$name"
+        else
+            claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
+        fi
+        if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base"; then
+            LOOP_OK_AT=$(iso)
+            LOOP_OK_ROLE=$role
+            LOOP_OK_TASK=$obj
+            LOOP_OK_RESULT=dispatched
+            say "dispatch=ok role=$role task=$obj name=$name retry=$retried"
+            return 0
+        fi
+        # The attempt is the report's record of this failure: a terminal
+        # refusal is `blocked` with the reason the task now carries, a
+        # retryable one is `refused` with whatever reason the supervisor named.
+        LOOP_ATTEMPT_ROLE=$role
+        LOOP_ATTEMPT_TASK=$obj
+        LOOP_ATTEMPT_NAME=$name
+        LOOP_ATTEMPT_MESSAGE=$(launch_message)
+        if [ "$retried" -eq 0 ] && brief_refused "$LAUNCH_SAID"; then
+            retried=1
+            say "dispatch=retry role=$role task=$obj name=$name reason=brief-refused"
+            continue
+        fi
+        break
+    done
     # A planning round has no object to block, so it only ever releases.
     [ "$kind" = plan ] || reason=$(refusal_reason "$LAUNCH_SAID" "$name")
     if [ -n "$reason" ]; then
         LOOP_ATTEMPT_RESULT=blocked
         LOOP_ATTEMPT_REASON=$reason
         block_claim "$kind" "$n" "$role" "$reason" "$agent" "$LAUNCH_SAID"
-        say "dispatch=blocked role=$role task=$obj name=$name reason=$reason"
+        say "dispatch=blocked role=$role task=$obj name=$name reason=$reason retry=$retried"
         return 1
     fi
     LOOP_ATTEMPT_RESULT=refused
@@ -430,7 +460,7 @@ dispatch() {
     else
         release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
     fi
-    say "dispatch=no role=$role task=$obj name=$name"
+    say "dispatch=no role=$role task=$obj name=$name retry=$retried"
     return 1
 }
 

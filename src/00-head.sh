@@ -23,7 +23,8 @@
 #     claim, release_claim, reconcile, wip_count, first_number, starved
 #     planner_lease, planner_hold, planner_release, planner_busy
 #     json_str, iso_at, loop_write
-#     live_session, missing_tool, refusal_reason, blocked_hint, block_claim
+#     live_session, missing_tool, brief_refused, refusal_reason, blocked_hint
+#     block_claim
 #     next_task, dispatch
 #     launch_reason, launch_message, launch, tick_run, cmd_tick
 #   the loop [src/40-run.sh]
@@ -87,6 +88,9 @@ AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
 # Per-invocation state, set by tick's parser.
 DRY_RUN=no
 NO_PLAN=no
+# The dispatch generation: bumped for every launch attempt, so two dispatches
+# of the same task from this process never render the same brief.
+DISPATCH_GEN=0
 # The supervisor's own words on a failed launch, set by `launch` and read by
 # `refusal_reason` and the loop's report. Empty when the launch failed before
 # the supervisor ran; LAUNCH_RC is its exit status, 127 when it is missing.
