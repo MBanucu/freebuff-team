@@ -13,6 +13,9 @@ The first cut: a loop, four roles, and GitHub as the whole coordination layer.
   an `until` lease.
 - The four role charters in `roles/`, rendered into a brief with a generated
   reporting contract (result file, marker, safety rules).
+- `ask` and `send`: one session for a request with no issue behind it (no
+  claim, no label, nothing to release), and a follow-up typed into a live
+  session through the supervisor.
 - `tools/board.py`: the read-only text/JSON/Markdown view over the queues and
   leases, also usable from a snapshot file.
 - `VISION.md`, `docs/protocol.md` and `docs/operations.md`.

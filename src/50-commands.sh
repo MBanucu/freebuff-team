@@ -148,3 +148,98 @@ cmd_board() {
     [ $# -eq 0 ] || die "board takes no arguments (write the output to a file instead)"
     board_run markdown
 }
+
+# ask: one session for a request that has no issue behind it. Nothing is
+# claimed and nothing is labelled, because both of those exist to hand a GitHub
+# task back to its queue. The session's name is printed so `fb-team send` can
+# steer it, and the brief is kept in .team/briefs/ like any other.
+#
+# The supervisor's `start` requires a numeric --issue, so an asked session
+# passes 0 and --no-gh: there is no issue to mirror and no label to move.
+cmd_ask() {
+    local role=builder base=$BASE text='' dry=no agent name branch brief title
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --role)
+                role=$(opt_value "$@")
+                shift 2
+                ;;
+            --base)
+                base=$(opt_value "$@")
+                shift 2
+                ;;
+            --dry-run) dry=yes; shift ;;
+            --)
+                shift
+                while [ $# -gt 0 ]; do text+=${text:+ }$1; shift; done
+                ;;
+            -h|--help)
+                usage_for ask
+                exit 0
+                ;;
+            -*)
+                die "ask: unknown argument $1 (put the request after --)"
+                ;;
+            *)
+                text+=${text:+ }$1
+                shift
+                ;;
+        esac
+    done
+    [ -n "$text" ] ||
+        die "ask: a request is required, for example: $PROG ask 'make the board show leases'"
+    valid_role "$role" || die "ask: unknown role: $role (roles: $ROLES)"
+    agent=$(agent_id "$role")
+    name="ask-$(now)"
+    branch="fb/ask/$name"
+    brief="$TEAM_DIR/briefs/$name.md"
+    title="asked directly: $text"
+    if [ "$dry" = yes ]; then
+        say "would-ask role=$role name=$name branch=$branch base=$base text=$text"
+        return 0
+    fi
+    mkdir -p "$TEAM_DIR/briefs"
+    ask_brief "$role" "$name" "$branch" "$base" "$agent" "$text" >"$brief"
+    if launch "$role" 0 "$name" "$branch" "$brief" "$title" "$base"; then
+        say "ask=ok name=$name branch=$branch brief=$brief"
+        return 0
+    fi
+    say "ask=no name=$name"
+    return 2
+}
+
+# send: a follow-up to a live session, which is the supervisor's `send` typed
+# into the pane. Nothing here decides whether the text is a correction or a new
+# task; that is exactly the point of an arbitrary command channel.
+cmd_send() {
+    local name='' text=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --)
+                shift
+                while [ $# -gt 0 ]; do text+=${text:+ }$1; shift; done
+                ;;
+            -h|--help)
+                usage_for send
+                exit 0
+                ;;
+            -*)
+                die "send: unknown argument $1 (put the text after --)"
+                ;;
+            *)
+                if [ -z "$name" ]; then
+                    name=$1
+                else
+                    text+=${text:+ }$1
+                fi
+                shift
+                ;;
+        esac
+    done
+    [ -n "$name" ] ||
+        die "send: a session name is required, for example: $PROG send builder-issue-12 'also run the suite'"
+    [ -n "$text" ] || die "send: a message is required"
+    have "$SUPERVISOR" ||
+        die "supervisor=missing cmd=$SUPERVISOR (FB_TEAM_SUPERVISOR names the binary)"
+    "$SUPERVISOR" send "$name" -- "$text"
+}

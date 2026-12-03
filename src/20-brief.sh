@@ -106,6 +106,76 @@ EOF
     printf '%s\n' "$body"
 }
 
+# ask_brief ROLE NAME BRANCH BASE AGENT TEXT
+#
+# A brief with no issue behind it. The person asked for the work directly, so
+# there is no object to claim, no queue to move and no marker trailing the
+# result: the claim/lease machinery exists to give a GitHub task back to its
+# queue, and an asked session has no queue to give it back to. The rest of the
+# contract is the dispatched one - one branch, no pushes to the base, the same
+# result file - because that is what makes the work reviewable.
+ask_brief() {
+    local role=$1 name=$2 branch=$3 base=$4 agent=$5 text=$6 repo body
+    valid_role "$role" ||
+        die "unknown role: $role (roles: $ROLES)"
+    [ -f "$ROLES_DIR/$role.md" ] ||
+        die "no charter for $role at $ROLES_DIR/$role.md (FB_TEAM_ROLES names the directory)"
+    repo=$(repo_slug 2>/dev/null || true)
+    [ -n "$repo" ] || repo='this repository'
+    body=$(cat <<'EOF'
+# Asked directly
+
+You are a @ROLE@ working in @REPO@ on a request a person handed to you, not on
+an issue. No GitHub object is involved: nothing is labelled, nothing is
+claimed, and no lease is running out. There is therefore no queue to leave
+tidy, and the evidence of your work is your branch, your pull request and the
+result file.
+
+Branch `@BRANCH@`, cut from `@BASE@`. Session `@NAME@`.
+
+## The request
+
+@TEXT@
+
+## What to do
+
+- Read `VISION.md` and `AGENTS.md` first, then match what the repository already
+  does: the same test runner, the same commit shape, the same doc voice.
+- Change only what the request needs. A person reads the diff, not a summary.
+- Run the checks the repository documents and write down the exact commands.
+- Commit as `type: sentence`, with no tool attribution and no trailers.
+- Push `@BRANCH@` and, only if the work changed something, open one pull request
+  against `@BASE@`. Do not merge it, do not push to `@BASE@`, do not close
+  anything.
+- Do not label or comment on issues, and do not dispatch anything: there is no
+  task here to move, and this session is not a role's turn.
+
+## Finishing
+
+Write the result file in the worktree root, exactly as a dispatched brief asks:
+
+    state=done|blocked|failed
+    pr=<URL or none>
+    commit=<short sha or none>
+    tests=<one line: what you ran>
+    checks=pass|fail|pending
+
+`blocked` is a real answer: if the request needs a decision you cannot make, say
+in one sentence what you need and stop.
+
+<!-- fb-team:v1 kind=ask role=@ROLE@ object=ask/@NAME@ agent=@AGENT@ until=0 -->
+EOF
+)
+    body=${body//@ROLE@/$role}
+    body=${body//@REPO@/$repo}
+    body=${body//@BRANCH@/$branch}
+    body=${body//@BASE@/$base}
+    body=${body//@NAME@/$name}
+    body=${body//@AGENT@/$agent}
+    body=${body//@TEXT@/$text}
+    printf '%s\n' "$body"
+}
+
 # brief ROLE TASK -> the exact text a dispatch would write to .team/briefs/.
 cmd_brief() {
     local role='' obj='' kind n name branch agent='brief-preview'

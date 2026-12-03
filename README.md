@@ -162,11 +162,21 @@ work when `gh` does not.
 | `fb-team status [--json\|--markdown]` | queues, leases, blocked tasks (needs `python3`) |
 | `fb-team board` | `status --markdown`, for `BOARD.md` |
 | `fb-team brief ROLE TASK` | print the exact brief a dispatch would write |
+| `fb-team ask [--role R] [--base REF] TEXT...` | one session for a request with no issue behind it |
+| `fb-team send NAME TEXT...` | type a follow-up into a live session |
 | `fb-team pause [reason]` / `fb-team resume` | stop / restart dispatching on this machine |
 | `fb-team help [COMMAND]` | the manual |
 
 `fb-team brief builder issue/12` is the fastest way to see what an agent will be
 told, and the suite uses it as the contract for the charters.
+
+`ask` and `send` are the direct channel, for work that is not a queued task.
+`fb-team ask 'make the board show the lease clock'` writes a brief from that
+sentence alone — no issue, no claim, no label, so there is nothing to release
+when the session ends — and starts one session on `fb/ask/<epoch>`; `fb-team
+send ask-1764800000 'also update docs/operations.md'` types a follow-up into it.
+Use the queues for work the team should keep doing, and `ask` for a one-off you
+would otherwise have written into an issue just to hold the prompt.
 
 ## The protocol in one screen
 
