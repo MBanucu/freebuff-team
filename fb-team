@@ -862,7 +862,7 @@ concurrent_refusal() {
 # instead of the task being released into the same queue (#21).
 scripted_refusal() {
     case "${1-}" in
-        *'scripted or automated'*|*'usage policy'*|*'counts as strike'*|*'Strikes reset'*)
+        *'counts as strike'*|*'Strikes reset'*|*'strike 1 today'*)
             return 0 ;;
     esac
     return 1
