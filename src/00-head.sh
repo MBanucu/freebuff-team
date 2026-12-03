@@ -80,10 +80,14 @@ PYTHON=${FB_TEAM_PYTHON:-python3}
 ROLES_DIR=${FB_TEAM_ROLES:-$TOOL_DIR/roles}
 BASE=${FB_TEAM_BASE:-main}
 MAX_PARALLEL=${FB_TEAM_MAX_PARALLEL:-2}
+# Per-role dispatch spacing: ROLE=SECONDS. The reviewer default is the answer
+# to 2026-12-03, when three reviewer briefs in fifteen minutes were refused as
+# one message sent over and over (#29).
 LEASE_MINUTES=${FB_TEAM_LEASE_MINUTES:-90}
 INTERVAL=${FB_TEAM_INTERVAL:-300}
 BACKOFF=${FB_TEAM_BACKOFF:-900}
 AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
+GAPS=${FB_TEAM_GAPS:-reviewer=1800}
 
 # Per-invocation state, set by tick's parser.
 DRY_RUN=no

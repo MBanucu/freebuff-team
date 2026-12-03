@@ -80,10 +80,14 @@ PYTHON=${FB_TEAM_PYTHON:-python3}
 ROLES_DIR=${FB_TEAM_ROLES:-$TOOL_DIR/roles}
 BASE=${FB_TEAM_BASE:-main}
 MAX_PARALLEL=${FB_TEAM_MAX_PARALLEL:-2}
+# Per-role dispatch spacing: ROLE=SECONDS. The reviewer default is the answer
+# to 2026-12-03, when three reviewer briefs in fifteen minutes were refused as
+# one message sent over and over (#29).
 LEASE_MINUTES=${FB_TEAM_LEASE_MINUTES:-90}
 INTERVAL=${FB_TEAM_INTERVAL:-300}
 BACKOFF=${FB_TEAM_BACKOFF:-900}
 AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
+GAPS=${FB_TEAM_GAPS:-reviewer=1800}
 
 # Per-invocation state, set by tick's parser.
 DRY_RUN=no
@@ -620,6 +624,57 @@ role_paused() { # role -> 0 while the role is paused, clearing an expired file
         return 1
     fi
     return 0
+}
+
+# A gap is spacing, not a pause: the strike on 2026-12-03 came from three
+# reviewer briefs in fifteen minutes, and the vendor read them as one message.
+# The role stays able, its last dispatch is kept in .team/last-dispatch-ROLE so
+# a new process respects it too, and a role with no gap is untouched (#29).
+# gap_parse ROLE=SECONDS[,ROLE=SECONDS] -> append to GAPS. The role must be
+# one the tool knows, so a typo fails loudly instead of silently spacing
+# nothing.
+gap_parse() {
+    local spec=$1 pair role seconds known x
+    [ -n "$spec" ] || die '--gap needs ROLE=SECONDS'
+    for pair in ${spec//,/ }; do
+        role=${pair%%=*}
+        seconds=${pair#*=}
+        [ "$role" != "$pair" ] || die "--gap needs ROLE=SECONDS, not $pair"
+        known=''
+        for x in $ROLES; do [ "$x" = "$role" ] && known=1; done
+        [ -n "$known" ] || die "--gap: unknown role $role (one of: $ROLES)"
+        is_num "$seconds" || die "--gap: $role needs a number of seconds, not $seconds"
+        GAPS+=" $role=$seconds"
+    done
+}
+
+gap_file() {
+    printf '%s/last-dispatch-%s' "$TEAM_DIR" "$1"
+}
+
+gap_for() { # role -> the configured seconds, or nothing; the last match wins
+    local role=$1 pair found=''
+    for pair in $GAPS; do
+        [ "${pair%%=*}" = "$role" ] || continue
+        found=${pair#*=}
+    done
+    [ -n "$found" ] || return 1
+    printf '%s' "$found"
+}
+
+gap_mark() { # role -> remember this dispatch's start
+    mkdir -p "$TEAM_DIR"
+    printf '%s\n' "$(now)" >"$(gap_file "$1")"
+}
+
+gap_wait() { # role -> seconds still to wait, or nothing when it may dispatch
+    local role=$1 gap last left
+    gap=$(gap_for "$role") || return 1
+    last=$(sed -n '1p' "$(gap_file "$role")" 2>/dev/null)
+    is_num "$last" || return 1
+    left=$(( last + gap - $(now) ))
+    [ "$left" -gt 0 ] || return 1
+    printf '%s' "$left"
 }
 
 claim() { # kind n role queue agent until minutes
@@ -1174,7 +1229,7 @@ tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
     local concurrent_refused=0 backoff_seconds=$BACKOFF
-    local roles_done='' progress=1
+    local roles_done='' progress=1 gap_notes='' wait
     local -a order=(integrator reviewer builder planner) active_roles=()
 
     gh_require
@@ -1209,7 +1264,13 @@ tick_run() { # max_parallel lease_minutes
         if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
             continue
         fi
-        [ -n "$(next_task "$role")" ] && active_roles+=("$role")
+        [ -n "$(next_task "$role")" ] || continue
+        if wait=$(gap_wait "$role"); then
+            [ -z "$gap_notes" ] || gap_notes+=','
+            gap_notes+="gap=$role wait=${wait}s"
+            continue
+        fi
+        active_roles+=("$role")
     done
     while [ "$slots" -gt 0 ] && [ "$progress" = 1 ] && [ ${#active_roles[@]} -gt 0 ]; do
         progress=0
@@ -1219,6 +1280,14 @@ tick_run() { # max_parallel lease_minutes
             # round with the other roles.
             role_paused "$role" && continue
             if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
+                continue
+            fi
+            # A role dispatched earlier in this tick is inside its own gap, so
+            # a second task waits for the next tick rather than arriving in the
+            # same burst (#29).
+            if wait=$(gap_wait "$role"); then
+                [ -z "$gap_notes" ] || gap_notes+=','
+                gap_notes+="gap=$role wait=${wait}s"
                 continue
             fi
             task=$(next_task "$role")
@@ -1239,6 +1308,8 @@ tick_run() { # max_parallel lease_minutes
                     '') roles_done=$role ;;
                     *) roles_done=$roles_done,$role ;;
                 esac
+                # The dispatch starts this role's gap; a dry run starts nothing.
+                [ "$DRY_RUN" = yes ] || gap_mark "$role"
                 # Move to the next role before giving this one a second slot.
             elif [ "$rc" -eq 2 ]; then
                 # A concurrency refusal that exhausted its retry: the claim is
@@ -1269,7 +1340,7 @@ tick_run() { # max_parallel lease_minutes
         LOOP_BACKOFF_UNTIL=$(iso_at $(( $(now) + backoff_seconds )))
     fi
     loop_write
-    say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched roles=${roles_done:--}"
+    say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched roles=${roles_done:--}${gap_notes:+ $gap_notes}"
     [ "$refused" -eq 0 ] || return 2
     return 0
 }
@@ -1286,6 +1357,10 @@ cmd_tick() {
                 ;;
             --lease-minutes)
                 lease=$(opt_value "$@")
+                shift 2
+                ;;
+            --gap)
+                gap_parse $(opt_value "$@")
                 shift 2
                 ;;
             --roles)
@@ -1582,6 +1657,7 @@ comment is a message, a pull request is a deliverable, VISION.md is the goal.
         create the queue labels (idempotent; creates no issue)
 
   $PROG tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]
+            [--gap ROLE=SECONDS]
         one round: release expired leases, then claim and dispatch queued work
 
   $PROG run [--interval S] [--max-ticks N] [--backoff S] [tick flags]
@@ -1636,7 +1712,7 @@ usage_for() {
             printf 'usage: %s init [--dry-run]\n\nCreate the label set in this repository. Nothing else: the loop needs no\nissue of its own, because the tasks are the issues. Idempotent.\n' "$PROG"
             ;;
         tick)
-            printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off.\n' "$PROG"
+            printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--gap ROLE=SECONDS] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off. --gap spaces a\nrole\x27s dispatches: the reviewer waits 1800 s by default, because three\nreviewer briefs in fifteen minutes were refused as one message sent over and\nover, and a role whose last dispatch is younger than its gap waits for the\nnext tick (the line says gap=ROLE wait=NS).\n' "$PROG"
             ;;
         run)
             printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\n' "$PROG"
