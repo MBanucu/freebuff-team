@@ -237,6 +237,7 @@ The mix is deliberate — each language is used for what it is best at here:
 | --- | --- | --- |
 | Bash | `src/*.sh` → `fb-team`, `test/*.sh`, `build.sh` | the loop is process orchestration: `gh`, labels, leases, `tmux`/worktrees. No build, no runtime beyond what the supervisor already needs. |
 | Python 3 (stdlib) | `tools/board.py` | the read-only board is a join over four `gh --json` reads; that is a JSON parser's job. Only `status`/`board` need it. |
+| Java | `android/` | the phone board of point 7: one activity, no AndroidX, no Compose, no Gradle. `android/build.sh` builds the APK with `aapt2`/`javac`/`d8`; `android/test.sh` checks the board logic on a plain JDK. |
 | Markdown | `VISION.md`, `roles/*.md`, `docs/*.md` | the actual product: what the agents are told and what a person reads. |
 | YAML | `.github/workflows/suite.yml` | CI runs the same suite a person runs. |
 
@@ -246,9 +247,17 @@ src/                 one part per area; build.sh concatenates them
 roles/               the four charters, and the briefs' source
 docs/                protocol.md (normative), operations.md (running it)
 tools/board.py       the read-only view
+android/             the phone board: Java, no Gradle, built by android/build.sh
 test/                areas + a file-backed fake gh + a fake supervisor
 .team/               local state: briefs, PAUSED (git-ignored)
 ```
+
+The phone board is the read-only screen of `VISION.md` point 7: the five queues
+and the live leases with their remaining minutes, read from the REST API and
+refreshed on a timer. It cannot label, comment, approve, merge or dispatch, so
+GitHub stays the only truth. `android/build.sh` needs `APKBUILD` (a Gradle-free
+APK builder) and an SDK; CI has no Android SDK and runs `android/test.sh` only,
+which checks the reading logic without Android.
 
 ## Limitations
 

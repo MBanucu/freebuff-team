@@ -16,3 +16,8 @@ jobs:
         run: bash build.sh --check
       - name: suite
         run: bash fb-team-test.sh
+      # The phone board needs an Android SDK to build and CI has none, so only
+      # its reading logic is checked: those classes import nothing from Android
+      # and a JDK is enough. `android/build.sh` builds the APK locally.
+      - name: phone board logic
+        run: bash android/test.sh
