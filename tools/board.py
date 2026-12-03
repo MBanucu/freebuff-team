@@ -31,7 +31,7 @@ ROLES = ("planner", "builder", "reviewer", "integrator")
 # role, label, kind, what a task in this queue is waiting for
 QUEUES = (
     ("builder", "fb:ready", "issue", "ready for a builder"),
-    ("builder", "fb:changes", "issue", "review asked for changes"),
+    ("builder", "fb:changes", "pr", "review asked for changes"),
     ("reviewer", "fb:review", "pr", "waiting for a reviewer"),
     ("integrator", "fb:approved", "pr", "approved, waiting to merge"),
 )
@@ -248,18 +248,23 @@ def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> d
         )
     )
 
+    # `fb:blocked` is a protocol label on an issue *or* a pull request, so both
+    # are scanned and the row says which it is (#2).
     blocked = [
         {
-            "kind": "issue",
+            "kind": kind,
             "number": item.get("number"),
             "title": item.get("title", ""),
             "url": item.get("url", ""),
-            "reason": blocked_reason(comments.get(f"issue:{item.get('number')}", [])),
+            "reason": blocked_reason(
+                comments.get(f"{kind}:{item.get('number')}", [])
+            ),
         }
-        for item in groups["issue"]
+        for kind in ("issue", "pr")
+        for item in groups[kind]
         if BLOCKED_LABEL in names(item)
     ]
-    blocked.sort(key=lambda row: row.get("number") or 0)
+    blocked.sort(key=lambda row: (row.get("number") or 0, row["kind"]))
 
     board = {
         "repo": snapshot.get("repo", ""),
@@ -376,7 +381,8 @@ def render_text(board: dict) -> str:
         )
     for row in board["blocked"]:
         lines.append(
-            "blocked task=issue/{number} title={title} reason={reason}".format(
+            "blocked task={kind}/{number} title={title} reason={reason}".format(
+                kind=row["kind"],
                 number=row["number"],
                 title=row["title"],
                 reason=row["reason"] or "-",
