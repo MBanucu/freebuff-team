@@ -300,7 +300,10 @@ missing_tool() { # text
 # of one it was already sent. Nothing reached the session, so the dispatch may
 # try once more with a new generation; it is never the task's fault.
 brief_refused() {
+    # A real strike also says "scripted or automated use"; the reset sentence
+    # is what tells the two apart, and a strike is never retried.
     case $1 in
+        *'counts as strike'*|*'Strikes reset'*|*'strike 1 today'*) return 1 ;;
         *'brief-refused'*|*'already refused'*|*'scripted or automated'*) return 0 ;;
     esac
     return 1
