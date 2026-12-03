@@ -1,0 +1,17 @@
+# Local run state: briefs, the pause switch, logs. Nothing here is truth; the
+# loop rebuilds it from GitHub on the next tick.
+.team/
+
+# The supervisor's worktrees and its per-session evidence.
+.worktrees/
+.task.md
+.agent-result
+session.cast
+session.cast.*
+*.cast.gz
+
+# Editor, Python and OS noise.
+*.swp
+.DS_Store
+__pycache__/
+*.pyc

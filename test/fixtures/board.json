@@ -1,0 +1,35 @@
+{
+  "repo": "team/demo",
+  "generated_epoch": 1764800000,
+  "issues": [
+    {
+      "number": 12,
+      "title": "Add the board",
+      "url": "https://example.invalid/12",
+      "labels": [{"name": "fb:ready"}],
+      "updatedAt": "2026-12-03T09:00:00Z"
+    },
+    {
+      "number": 9,
+      "title": "Pick a license",
+      "url": "https://example.invalid/9",
+      "labels": [{"name": "fb:blocked"}],
+      "updatedAt": "2026-12-03T08:00:00Z"
+    }
+  ],
+  "prs": [
+    {
+      "number": 7,
+      "title": "Board renderer",
+      "url": "https://example.invalid/7",
+      "labels": [{"name": "fb:review"}, {"name": "fb:wip:reviewer"}],
+      "isDraft": false,
+      "updatedAt": "2026-12-03T09:10:00Z"
+    }
+  ],
+  "comments": {
+    "pr:7": [
+      "<!-- fb-team:v1 kind=claim role=reviewer object=pr/7 queue=fb:review agent=reviewer@host-1 until=1764800240 -->\nreviewer claimed this task."
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+name: suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The artifact is generated; a PR that edited it instead of src/ fails
+      # here, before any behaviour is judged.
+      - name: artifact is current
+        run: bash build.sh --check
+      - name: suite
+        run: bash fb-team-test.sh

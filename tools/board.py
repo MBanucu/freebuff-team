@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""Render the team board: the queues, the leases in flight and what is blocked.
+
+This is the read-only half of `fb-team`. Bash owns the mutations (claim,
+release, dispatch); this file is a join over four `gh --json` reads, which is
+what a JSON parser is for and what bash is worst at.
+
+  board.py --format text|json|markdown [--input SNAPSHOT]
+  board.py --format json > snapshot.json      # same shape `--input` reads
+
+`--input` takes a snapshot instead of asking GitHub, so the suite and a person
+reviewing a change can render the same board without a network.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROLES = ("planner", "builder", "reviewer", "integrator")
+
+# role, label, kind, what a task in this queue is waiting for
+QUEUES = (
+    ("builder", "fb:ready", "issue", "ready for a builder"),
+    ("builder", "fb:changes", "issue", "review asked for changes"),
+    ("reviewer", "fb:review", "pr", "waiting for a reviewer"),
+    ("integrator", "fb:approved", "pr", "approved, waiting to merge"),
+)
+
+WIP_LABEL = "fb:wip:{}"
+MARKER = re.compile(r"<!--\s*fb-team:v1\s+(?P<fields>[^>]*?)\s*-->")
+
+
+def names(item: dict) -> list[str]:
+    """The label names of a gh `--json labels` item."""
+    out = []
+    for label in item.get("labels") or []:
+        name = label.get("name") if isinstance(label, dict) else label
+        if name:
+            out.append(name)
+    return out
+
+
+def parse_markers(bodies: list[str]) -> dict[str, dict[str, str]]:
+    """The newest marker per role, as a field map.
+
+    A marker is `<!-- fb-team:v1 kind=claim role=builder object=issue/12 ... -->`.
+    Only the marker this tool wrote counts: a comment an agent writes by hand
+    without one is prose, and a lease cannot be read out of prose.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for body in bodies:
+        for match in MARKER.finditer(body or ""):
+            fields: dict[str, str] = {}
+            for token in match.group("fields").split():
+                key, sep, value = token.partition("=")
+                if sep:
+                    fields[key] = value
+            role = fields.get("role")
+            if role in ROLES:
+                found[role] = fields
+    return found
+
+
+def gh_json(gh: str, *args: str):
+    try:
+        done = subprocess.run(
+            [gh, *args], check=True, capture_output=True, text=True
+        )
+    except FileNotFoundError:
+        raise SystemExit(f"board: {gh} is not installed")
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "").strip().splitlines()
+        why = detail[0] if detail else f"exit {exc.returncode}"
+        raise SystemExit(f"board: gh {' '.join(args)} failed: {why}")
+    text = done.stdout.strip()
+    return json.loads(text) if text else None
+
+
+def snapshot_from_gh(gh: str, limit: int) -> dict:
+    """The four reads a board needs, plus the comments of every claimed task."""
+    repo = (gh_json(gh, "repo", "view", "--json", "nameWithOwner") or {}).get(
+        "nameWithOwner", ""
+    )
+    issues = gh_json(
+        gh,
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        str(limit),
+        "--json",
+        "number,title,url,labels,updatedAt",
+    ) or []
+    prs = gh_json(
+        gh,
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        str(limit),
+        "--json",
+        "number,title,url,labels,updatedAt,isDraft",
+    ) or []
+
+    groups = {"issue": issues, "pr": prs}
+    comments: dict[str, list[str]] = {}
+    for role in ROLES:
+        label = WIP_LABEL.format(role)
+        for kind in ("issue", "pr"):
+            for item in groups[kind]:
+                if label not in names(item):
+                    continue
+                key = f"{kind}:{item['number']}"
+                if key in comments:
+                    continue
+                sub = "issue" if kind == "issue" else "pr"
+                payload = gh_json(
+                    gh, sub, "view", str(item["number"]), "--json", "comments"
+                ) or {}
+                comments[key] = [
+                    comment.get("body", "")
+                    for comment in payload.get("comments", [])
+                ]
+
+    return {"repo": repo, "issues": issues, "prs": prs, "comments": comments}
+
+
+def load_snapshot(path: Path) -> dict:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise SystemExit(f"board: cannot read {path}: {exc}")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"board: {path} is not JSON: {exc}")
+    if not isinstance(payload, dict):
+        raise SystemExit(f"board: {path} must hold a JSON object")
+    payload.setdefault("repo", "")
+    payload.setdefault("issues", [])
+    payload.setdefault("prs", [])
+    payload.setdefault("comments", {})
+    return payload
+
+
+def build(snapshot: dict, now: int, paused: bool) -> dict:
+    groups = {
+        "issue": snapshot.get("issues") or [],
+        "pr": snapshot.get("prs") or [],
+    }
+    comments = snapshot.get("comments") or {}
+
+    queues = []
+    for role, label, kind, meaning in QUEUES:
+        hits = sorted(
+            (item for item in groups[kind] if label in names(item)),
+            key=lambda item: item.get("number", 0),
+        )
+        queues.append(
+            {
+                "role": role,
+                "label": label,
+                "kind": kind,
+                "meaning": meaning,
+                "count": len(hits),
+                "oldest": hits[0].get("number") if hits else None,
+                "oldest_title": hits[0].get("title", "") if hits else "",
+            }
+        )
+
+    wip = []
+    for role in ROLES:
+        label = WIP_LABEL.format(role)
+        for kind in ("issue", "pr"):
+            for item in groups[kind]:
+                if label not in names(item):
+                    continue
+                fields = parse_markers(
+                    comments.get(f"{kind}:{item['number']}", [])
+                ).get(role, {})
+                until = fields.get("until", "")
+                remaining = None
+                if until.isdigit():
+                    remaining = max(0, (int(until) - now) // 60)
+                wip.append(
+                    {
+                        "role": role,
+                        "kind": kind,
+                        "number": item.get("number"),
+                        "title": item.get("title", ""),
+                        "url": item.get("url", ""),
+                        "agent": fields.get("agent", ""),
+                        "until": int(until) if until.isdigit() else None,
+                        "remaining_minutes": remaining,
+                        "queue": fields.get("queue", ""),
+                    }
+                )
+    # An expired lease is the row most worth looking at, so it leads.
+    wip.sort(
+        key=lambda row: (
+            row["remaining_minutes"] is None,
+            row["remaining_minutes"] if row["remaining_minutes"] is not None else 0,
+        )
+    )
+
+    blocked = [
+        {
+            "kind": "issue",
+            "number": item.get("number"),
+            "title": item.get("title", ""),
+            "url": item.get("url", ""),
+        }
+        for item in groups["issue"]
+        if "fb:blocked" in names(item)
+    ]
+    blocked.sort(key=lambda row: row.get("number") or 0)
+
+    return {
+        "repo": snapshot.get("repo", ""),
+        "paused": paused,
+        "generated": datetime.fromtimestamp(now, timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
+        "queues": queues,
+        "wip": wip,
+        "blocked": blocked,
+    }
+
+
+def render_text(board: dict) -> str:
+    lines = [
+        f"repo={board['repo'] or '-'}",
+        f"paused={'yes' if board['paused'] else 'no'}",
+        f"generated={board['generated']}",
+    ]
+    for queue in board["queues"]:
+        oldest = queue["oldest"] if queue["oldest"] is not None else "-"
+        lines.append(
+            "queue role={role} label={label} kind={kind} count={count} oldest={oldest}".format(
+                role=queue["role"],
+                label=queue["label"],
+                kind=queue["kind"],
+                count=queue["count"],
+                oldest=oldest,
+            )
+        )
+    for row in board["wip"]:
+        remaining = row["remaining_minutes"]
+        lines.append(
+            "wip role={role} task={kind}/{number} agent={agent} remaining={remaining}".format(
+                role=row["role"],
+                kind=row["kind"],
+                number=row["number"],
+                agent=row["agent"] or "-",
+                remaining="-" if remaining is None else f"{remaining}m",
+            )
+        )
+    for row in board["blocked"]:
+        lines.append(
+            f"blocked task=issue/{row['number']} title={row['title']}"
+        )
+    if not board["wip"]:
+        lines.append("wip=-")
+    if not board["blocked"]:
+        lines.append("blocked=-")
+    return "\n".join(lines)
+
+
+def cell(text: str, width: int = 60) -> str:
+    flat = " ".join(str(text or "").split()).replace("|", "\\|")
+    if len(flat) > width:
+        flat = flat[: width - 1].rstrip() + "…"
+    return flat
+
+
+def render_markdown(board: dict) -> str:
+    paused = "**yes**" if board["paused"] else "**no**"
+    lines = [
+        "# Team board",
+        "",
+        f"`{board['repo'] or '-'}` · paused: {paused} · {board['generated']}",
+        "",
+        "Goal: [VISION.md](VISION.md) · rules: [docs/protocol.md](docs/protocol.md)",
+        "",
+        "## Queues",
+        "",
+    ]
+    if any(queue["count"] for queue in board["queues"]):
+        lines += [
+            "| Role | Queue | Waiting | Oldest |",
+            "| --- | --- | ---: | --- |",
+        ]
+        for queue in board["queues"]:
+            oldest = (
+                f"#{queue['oldest']} {cell(queue['oldest_title'])}"
+                if queue["oldest"] is not None
+                else "-"
+            )
+            lines.append(
+                f"| {queue['role']} | `{queue['label']}` | {queue['count']} | {oldest} |"
+            )
+    else:
+        lines.append("Nothing queued.")
+
+    lines += ["", "## In flight", ""]
+    if board["wip"]:
+        lines += ["| Role | Task | Agent | Lease |", "| --- | --- | --- | ---: |"]
+        for row in board["wip"]:
+            remaining = row["remaining_minutes"]
+            lease = "-" if remaining is None else f"{remaining} min"
+            lines.append(
+                "| {role} | #{number} {title} | `{agent}` | {lease} |".format(
+                    role=row["role"],
+                    number=row["number"],
+                    title=cell(row["title"], 50),
+                    agent=row["agent"] or "-",
+                    lease=lease,
+                )
+            )
+    else:
+        lines.append("No agent holds a task.")
+
+    lines += ["", "## Blocked", ""]
+    if board["blocked"]:
+        for row in board["blocked"]:
+            lines.append(f"- #{row['number']} {cell(row['title'])}")
+    else:
+        lines.append("Nothing waits on a person.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Render the fb-team board.")
+    parser.add_argument("--format", choices=("text", "json", "markdown"), default="text")
+    parser.add_argument("--input", type=Path, help="a snapshot file instead of gh")
+    parser.add_argument("--gh", default="gh")
+    parser.add_argument("--team-dir", default=".team")
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument(
+        "--now", type=int, help="epoch seconds to render against (default: now)"
+    )
+    args = parser.parse_args(argv)
+
+    paused = (Path(args.team_dir) / "PAUSED").exists()
+    snapshot = (
+        load_snapshot(args.input)
+        if args.input
+        else snapshot_from_gh(args.gh, args.limit)
+    )
+    now = args.now if args.now is not None else int(datetime.now(timezone.utc).timestamp())
+    board = build(snapshot, now, paused)
+
+    if args.format == "json":
+        print(json.dumps(board, indent=2, sort_keys=True))
+    elif args.format == "markdown":
+        print(render_markdown(board))
+    else:
+        print(render_text(board))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

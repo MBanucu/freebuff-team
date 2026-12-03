@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Area: the brief - the charter a role receives, its placeholders, and the
+# reporting contract the tool appends to every one of them.
+AREA=brief
+. "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+
+fbteam_setup
+
+out=$(fbteam brief builder issue/12)
+assert_contains "$AREA: builder charter" "$out" 'You are the builder for team/demo'
+assert_contains "$AREA: task substituted" "$out" 'issue/12 is yours'
+assert_absent "$AREA: no placeholders left" "$out" '{{'
+assert_contains "$AREA: branch" "$out" 'fb/builder/issue-12'
+assert_contains "$AREA: push refspec" "$out" 'git push -u origin fb/builder/issue-12'
+assert_contains "$AREA: claim marker" "$out" '<!-- fb-team:v1 role=builder task=issue/12 agent=brief-preview -->'
+assert_contains "$AREA: result contract" "$out" 'state=done|blocked|failed'
+assert_contains "$AREA: no attribution" "$out" 'no `Co-Authored-By` trailer'
+assert_contains "$AREA: lease named" "$out" '90 minutes'
+
+out=$(fbteam brief reviewer pr/7)
+assert_contains "$AREA: reviewer charter" "$out" 'You are the reviewer'
+assert_contains "$AREA: review task" "$out" 'pr/7 is a pull request'
+assert_contains "$AREA: approve label" "$out" 'fb:approved'
+
+out=$(fbteam brief integrator pr/7)
+assert_contains "$AREA: integrator charter" "$out" 'You are the integrator'
+assert_contains "$AREA: merge command" "$out" 'gh pr merge <number> --squash'
+
+out=$(fbteam brief planner issue/100)
+assert_contains "$AREA: planner charter" "$out" 'You are the planner'
+assert_contains "$AREA: planner task" "$out" 'Your task is issue/100'
+
+out=$(fbteam brief builder 12)
+assert_contains "$AREA: bare number is an issue" "$out" 'issue/12 is yours'
+
+# Install recommends `ln -s` on PATH, so the charters are resolved beside the
+# real file and not beside the link.
+ln -s "$TOOL" "$TMP/bin/fb-team-link"
+out=$(bash "$TMP/bin/fb-team-link" brief builder issue/12)
+assert_contains "$AREA: symlinked install finds the charters" "$out" 'You are the builder for team/demo'
+
+# A role that does not exist is a usage error, not a rendered brief.
+run_tool fbteam brief wizard issue/12
+assert_eq "$AREA: unknown role exits 1" "$RC" 1
+assert_contains "$AREA: unknown role names the roles" "$OUT" 'roles: planner builder reviewer integrator'
+
+run_tool fbteam brief builder nonsense
+assert_eq "$AREA: bad task exits 1" "$RC" 1
+assert_contains "$AREA: bad task names the shape" "$OUT" 'issue/N or pr/N'
+
+# The charters are the roster: every role the tool dispatches has one, and each
+# names the labels it moves so the protocol has a single written home.
+for role in planner builder reviewer integrator; do
+    check "$AREA: charter $role" test -f "$ROOT/roles/$role.md"
+done
+finish

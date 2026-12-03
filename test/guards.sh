@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Area: guards - pause, refusals, a missing supervisor, init and the loop. These
+# are the paths that decide whether a bad night costs one tick or the whole
+# queue.
+AREA=guards
+. "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+
+scene() {
+    fbteam_setup
+    printf '  scene: %s\n' "$1" >&2
+}
+
+# --- pause stops dispatch and nothing else --------------------------------
+scene 'pause'
+make_issue 12 'Add the board' fb:ready
+run_tool fbteam pause 'maintenance window'
+assert_eq "$AREA: pause exits 0" "$RC" '0'
+assert_contains "$AREA: pause says so" "$OUT" 'paused=yes'
+check "$AREA: pause writes the file" test -f '.team/PAUSED'
+
+run_tool fbteam tick --no-plan
+assert_contains "$AREA: tick skips" "$OUT" 'tick=skipped reason=paused'
+assert_eq "$AREA: nothing launched" "$(launches)" '0'
+assert_eq "$AREA: queue untouched" "$(labels_of issue 12)" 'fb:ready'
+
+run_tool fbteam resume
+assert_eq "$AREA: resume exits 0" "$RC" '0'
+assert_contains "$AREA: resume says so" "$OUT" 'paused=no'
+check "$AREA: resume removes the file" test ! -f '.team/PAUSED'
+
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: dispatch resumes" "$out" 'dispatch=ok role=builder task=issue/12'
+
+# --- a refused launch releases its claim ----------------------------------
+scene 'refusal'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE=strike
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_eq "$AREA: refusal is a failed tick" "$RC" '2'
+assert_contains "$AREA: refusal reported" "$OUT" 'dispatch=no role=builder task=issue/12'
+assert_eq "$AREA: no wip label" "$(labels_of issue 12)" 'fb:ready'
+assert_contains "$AREA: release reason" "$(comments_of issue 12)" 'launch-failed'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- a missing supervisor is a failed tick, not a stuck claim -------------
+scene 'missing supervisor'
+make_issue 12 'Add the board' fb:ready
+# Not just off PATH: a machine that has the real supervisor installed would
+# launch a session here, and the test would pass for the wrong reason.
+FB_TEAM_SUPERVISOR="$TMP/bin/absent-supervisor"
+export FB_TEAM_SUPERVISOR
+run_tool fbteam tick --no-plan
+assert_eq "$AREA: missing supervisor fails" "$RC" '2'
+assert_contains "$AREA: missing supervisor named" "$OUT" 'supervisor=missing'
+assert_eq "$AREA: claim released" "$(labels_of issue 12)" 'fb:ready'
+unset FB_TEAM_SUPERVISOR
+
+# --- init is idempotent ---------------------------------------------------
+scene 'init'
+out=$(fbteam init)
+assert_contains "$AREA: label created" "$out" 'label=ok name=fb:ready'
+assert_contains "$AREA: wip label created" "$out" 'label=ok name=fb:wip:integrator'
+assert_contains "$AREA: log created" "$out" 'log=created issue=100'
+assert_eq "$AREA: log title" "$(cat "$GH_STATE/issues/100/title")" 'Team log'
+assert_contains "$AREA: log label" "$(labels_of issue 100)" 'fb:log'
+
+out=$(fbteam init)
+assert_contains "$AREA: second init finds the log" "$out" 'log=existing issue=100'
+assert_eq "$AREA: no second issue" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '1'
+
+scene 'init dry run'
+out=$(fbteam init --dry-run)
+assert_contains "$AREA: dry run names a label" "$out" 'would-create label=fb:ready'
+assert_absent "$AREA: dry run creates nothing" "$(cat "$GH_STATE/labels")" 'fb:ready'
+assert_eq "$AREA: dry run creates no issue" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '0'
+
+# --- the loop -------------------------------------------------------------
+scene 'run'
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam run --max-ticks 1 --interval 1 --no-plan)
+assert_contains "$AREA: run finishes" "$out" 'run=done ticks=1'
+assert_eq "$AREA: run dispatched" "$(launches)" '1'
+
+out=$(fbteam run --max-ticks 2 --interval 1 --dry-run --no-plan)
+assert_contains "$AREA: dry run loops" "$out" 'run=done ticks=2'
+assert_eq "$AREA: dry run launched nothing" "$(launches)" '1'
+
+run_tool fbteam run --max-ticks 1 --interval nope
+assert_eq "$AREA: bad interval exits 1" "$RC" '1'
+
+# --- the command surface --------------------------------------------------
+scene 'command surface'
+run_tool fbteam
+assert_eq "$AREA: no command exits 2" "$RC" '2'
+assert_contains "$AREA: no command prints usage" "$OUT" 'a team of Freebuff agents working a GitHub repository'
+
+run_tool fbteam nonsense
+assert_eq "$AREA: unknown command exits 2" "$RC" '2'
+assert_contains "$AREA: unknown command named" "$OUT" 'unknown command: nonsense'
+
+run_tool fbteam help tick
+assert_eq "$AREA: help exits 0" "$RC" '0'
+assert_contains "$AREA: help is the command's" "$OUT" 'usage: fb-team tick'
+
+run_tool fbteam tick --max-parallel many
+assert_eq "$AREA: bad number exits 1" "$RC" '1'
+assert_contains "$AREA: bad number named" "$OUT" '--max-parallel needs a number'
+finish

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# fb-team - run a team of Freebuff agents against a GitHub repository.
+#
+# The repository is the organisation. An issue is a task, a label is a queue, a
+# comment is a message, a pull request is a deliverable, and the repository's
+# own `VISION.md` is the goal the team keeps improving toward. This tool reads
+# that state, claims the next piece of work and hands it to
+# `spawn-freebuff-agent` (Freebuff's supervisor); it never edits a file,
+# commits, merges or closes anything itself.
+#
+# Map. One block per `# ---- <area> ----` banner, in file order, naming the
+# part in src/ that owns it and the functions defined under it at column 0.
+#
+#   the vocabulary and helpers [src/00-head.sh]
+#     die, say, note, now, iso, is_num, have, opt_value, self_dir
+#   GitHub reads and writes [src/10-gh.sh]
+#     gh_require, repo_slug, numbers, title_of, pr_head, labels_of
+#     comments_of, comment_on, edit_labels, label_create, iso_url
+#   the brief a role receives [src/20-brief.sh]
+#     valid_role, render_brief, brief_footer, cmd_brief
+#   the tick [src/30-tick.sh]
+#     marker, agent_id, claim_field, default_queue, log_issue, paused
+#     claim, release_claim, reconcile, wip_count, first_number, starved
+#     next_task, dispatch, launch, tick_run, cmd_tick
+#   the loop [src/40-run.sh]
+#     cmd_run
+#   the other commands [src/50-commands.sh]
+#     label_spec, log_body, cmd_init, cmd_pause, cmd_resume, board_run
+#     cmd_status, cmd_board
+#   the manual [src/70-help.sh]
+#     usage, usage_for
+#   the dispatch [src/99-dispatch.sh]
+#     no functions
+set -euo pipefail
+
+PROG=${0##*/}
+ROLES='planner builder reviewer integrator'
+
+# The queue a task sits in. One label per state, named in docs/protocol.md.
+LABEL_READY='fb:ready'
+LABEL_CHANGES='fb:changes'
+LABEL_REVIEW='fb:review'
+LABEL_APPROVED='fb:approved'
+LABEL_LOG='fb:log'
+LABEL_WIP='fb:wip'
+
+# The marker every comment this tool writes starts with. A reader greps for it;
+# a lease is read back out of it, so an operator can release a claim by hand.
+MARK='fb-team:v1'
+
+self_dir() {
+    local self=$0 target
+    case $self in
+        */*) ;;
+        *) self=$(command -v -- "$self" 2>/dev/null || printf '%s' "$0") ;;
+    esac
+    # Install's `ln -s` puts the tool on PATH and its charters next to the real
+    # file, so the symlink is followed before the directory is taken.
+    while [ -L "$self" ]; do
+        target=$(readlink -- "$self") || break
+        case $target in
+            /*) self=$target ;;
+            *) self=$(dirname -- "$self")/$target ;;
+        esac
+    done
+    CDPATH='' cd -- "$(dirname -- "$self")" && pwd
+}
+
+TOOL_DIR=$(self_dir) || exit 1
+
+TEAM_DIR=${FB_TEAM_DIR:-.team}
+SUPERVISOR=${FB_TEAM_SUPERVISOR:-spawn-freebuff-agent}
+GH=${FB_TEAM_GH:-gh}
+PYTHON=${FB_TEAM_PYTHON:-python3}
+ROLES_DIR=${FB_TEAM_ROLES:-$TOOL_DIR/roles}
+BASE=${FB_TEAM_BASE:-main}
+MAX_PARALLEL=${FB_TEAM_MAX_PARALLEL:-2}
+LEASE_MINUTES=${FB_TEAM_LEASE_MINUTES:-90}
+INTERVAL=${FB_TEAM_INTERVAL:-300}
+BACKOFF=${FB_TEAM_BACKOFF:-900}
+AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
+
+# Per-invocation state, set by tick's parser.
+DRY_RUN=no
+NO_PLAN=no
+
+die() {
+    printf '%s: %s\n' "$PROG" "$*" >&2
+    exit 1
+}
+
+say() {
+    printf '%s\n' "$*"
+}
+
+note() {
+    printf '%s\n' "$*" >&2
+}
+
+now() {
+    date +%s
+}
+
+iso() {
+    date -u +%Y-%m-%dT%H:%M:%SZ
+}
+
+is_num() {
+    case ${1:-} in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+have() {
+    command -v -- "$1" >/dev/null 2>&1
+}
+
+# opt_value FLAG VALUE... -> VALUE, or a usage error. A flag's value may not be
+# empty or start with a dash: every value this tool takes is a name or a
+# positive number, and a swallowed flag reads as a value that makes no sense
+# later, far from the typo.
+opt_value() {
+    [ $# -ge 2 ] || die "$1 needs a value"
+    case $2 in
+        ''|-*) die "$1 needs a value" ;;
+    esac
+    printf '%s' "$2"
+}

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# A fake `spawn-freebuff-agent`: it records the argv of every launch and can be
+# told to refuse one, which is how the tick's release path is tested without a
+# vendor account.
+set -uo pipefail
+
+log=${FAKE_DIR:?FAKE_DIR must name the fake state directory}/supervisor.log
+printf '%s\n' "$*" >>"$log"
+
+if [ -n "${FAKE_SUPERVISOR_REFUSE:-}" ]; then
+    printf 'launch=no reason=%s\n' "$FAKE_SUPERVISOR_REFUSE"
+    exit 2
+fi
+
+issue=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --issue) issue=${2:-}; shift 2 ;;
+        *) shift ;;
+    esac
+done
+printf 'launch=ok issue=%s sent=yes ready=yes\n' "${issue:--}"
+exit 0

@@ -1,0 +1,86 @@
+# ---- the manual ----
+
+usage() {
+    cat <<EOF
+$PROG - a team of Freebuff agents working a GitHub repository, forever.
+
+The repository is the organisation: an issue is a task, a label is a queue, a
+comment is a message, a pull request is a deliverable, VISION.md is the goal.
+
+  $PROG init [--dry-run]
+        create the labels and the team log issue (idempotent)
+
+  $PROG tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]
+        one round: release expired leases, then claim and dispatch queued work
+
+  $PROG run [--interval S] [--max-ticks N] [--backoff S] [tick flags]
+        tick forever; a refused launch backs off instead of retrying at once
+
+  $PROG status [--json|--markdown]
+        queues, in-flight leases and blocked tasks (needs python3)
+
+  $PROG board
+        status as Markdown, for BOARD.md
+
+  $PROG brief ROLE TASK [--agent ID]
+        print the brief a role would receive (TASK is issue/12, pr/7 or 12)
+
+  $PROG pause [reason]
+  $PROG resume
+        stop or restart dispatching on this machine; nothing in flight is killed
+
+  $PROG help [COMMAND]
+
+Roles, in dispatch order: integrator, reviewer, builder, planner. A planner
+runs only when the other three queues are empty, so the loop never plans over
+a backlog.
+
+Environment:
+  FB_TEAM_DIR           local state directory (default: .team)
+  FB_TEAM_SUPERVISOR    the launcher (default: spawn-freebuff-agent)
+  FB_TEAM_GH            the GitHub CLI (default: gh)
+  FB_TEAM_PYTHON        the renderer for status/board (default: python3)
+  FB_TEAM_ROLES         role charters (default: roles/ beside this file)
+  FB_TEAM_BASE          base branch a session starts from (default: main)
+  FB_TEAM_MAX_PARALLEL  live sessions allowed at once (default: 2)
+  FB_TEAM_LEASE_MINUTES how long a claim is believed (default: 90)
+  FB_TEAM_INTERVAL      seconds between ticks in run (default: 300)
+  FB_TEAM_BACKOFF       seconds to wait after a refused launch (default: 900)
+  FB_TEAM_AUTO_STOP     1 asks the supervisor to stop finished sessions
+
+The protocol - every label, marker and lease - is docs/protocol.md.
+EOF
+}
+
+usage_for() {
+    case $1 in
+        init)
+            printf 'usage: %s init [--dry-run]\n\nCreate the label set in this repository and the "Team log" issue that the\nloop comments into. Both are idempotent: a second run reports what exists.\n' "$PROG"
+            ;;
+        tick)
+            printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off.\n' "$PROG"
+            ;;
+        run)
+            printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\n' "$PROG"
+            ;;
+        status)
+            printf 'usage: %s status [--json|--markdown]\n\nRead the queues and leases and print them. Read-only, and the only command\nthat needs python3 (tools/board.py).\n' "$PROG"
+            ;;
+        brief)
+            printf 'usage: %s brief ROLE TASK [--agent ID]\n\nPrint the exact brief a dispatch would write. ROLE is one of: %s.\nTASK is issue/12, pr/7 or a bare issue number.\n' "$PROG" "$ROLES"
+            ;;
+        pause)
+            printf 'usage: %s pause [reason]\n\nWrite %s/PAUSED. A tick on this machine then prints\n`tick=skipped reason=paused` and changes nothing. Sessions already running\nare not stopped.\n' "$PROG" "$TEAM_DIR"
+            ;;
+        resume)
+            printf 'usage: %s resume\n\nRemove %s/PAUSED and comment on the team log. The next tick\ndispatches from the queues again.\n' "$PROG" "$TEAM_DIR"
+            ;;
+        board)
+            printf 'usage: %s board > BOARD.md\n\nPrint the team board as Markdown. Needs python3.\n' "$PROG"
+            ;;
+        *)
+            printf '%s: no help for %s (try %s help)\n' "$PROG" "$1" "$PROG" >&2
+            return 2
+            ;;
+    esac
+}

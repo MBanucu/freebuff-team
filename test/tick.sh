@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Area: the tick - queue order, claiming, leases and the dispatch it hands the
+# supervisor. Every scene starts its own repository, so an assertion about a
+# label cannot pass on another scene's leftovers.
+AREA=tick
+. "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
+
+scene() {
+    fbteam_setup
+    printf '  scene: %s\n' "$1" >&2
+}
+
+# --- a dry run decides without changing anything --------------------------
+scene 'dry run'
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --dry-run --no-plan)
+assert_contains "$AREA: dry run names the task" "$out" 'would-dispatch role=builder task=issue/12 name=builder-issue-12 branch=fb/builder/issue-12 base=main'
+assert_eq "$AREA: dry run leaves the queue" "$(labels_of issue 12)" 'fb:ready'
+assert_eq "$AREA: dry run launches nothing" "$(launches)" '0'
+check "$AREA: dry run writes no brief" test ! -f '.team/briefs/builder-issue-12.md'
+
+# --- a real tick claims, briefs and launches ------------------------------
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: dispatch accepted" "$out" 'dispatch=ok role=builder task=issue/12'
+assert_contains "$AREA: supervisor argv" "$(cat "$FAKE_DIR/supervisor.log")" \
+    'start --issue 12 --name builder-issue-12 --branch fb/builder/issue-12 --base main --task-file .team/briefs/builder-issue-12.md --title Add the board --no-gh'
+assert_contains "$AREA: wip label" "$(labels_of issue 12)" 'fb:wip:builder'
+assert_absent "$AREA: queue label moved" "$(labels_of issue 12)" 'fb:ready'
+assert_contains "$AREA: claim marker" "$(comments_of issue 12)" 'kind=claim role=builder object=issue/12 queue=fb:ready'
+assert_contains "$AREA: lease written" "$(comments_of issue 12)" 'until='
+check "$AREA: brief written" test -s '.team/briefs/builder-issue-12.md'
+assert_contains "$AREA: brief is the charter" "$(cat '.team/briefs/builder-issue-12.md')" 'You are the builder'
+
+# A second tick sees the live claim and does not dispatch the same work.
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: no second dispatch" "$out" 'dispatched=0'
+assert_eq "$AREA: one launch" "$(launches)" '1'
+
+# --- --max-parallel caps a tick -------------------------------------------
+scene 'max parallel'
+make_issue 12 'First' fb:ready
+make_issue 13 'Second' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 1)
+assert_contains "$AREA: one slot filled" "$out" 'live=1/1 dispatched=1'
+assert_contains "$AREA: oldest issue first" "$(cat "$FAKE_DIR/supervisor.log")" '--issue 12'
+assert_eq "$AREA: only one launch" "$(launches)" '1'
+assert_eq "$AREA: the second issue waits" "$(labels_of issue 13)" 'fb:ready'
+
+# --- an approved pull request outranks a queued issue ---------------------
+scene 'priority'
+make_pr 7 'Board renderer' fb:approved
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 1)
+assert_contains "$AREA: integrator first" "$out" 'dispatch=ok role=integrator task=pr/7'
+assert_contains "$AREA: integrator argv" "$(cat "$FAKE_DIR/supervisor.log")" \
+    '--issue 7 --name integrator-pr-7 --branch fb/integrator/pr-7'
+assert_eq "$AREA: builder still queued" "$(labels_of issue 12)" 'fb:ready'
+
+# --- an expired lease is released and the work re-queued ------------------
+scene 'expired lease'
+make_issue 12 'Add the board' fb:wip:builder
+printf '%s\n<!-- fb-team:sep -->\n' \
+    '<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@old-1 until=1 -->' \
+    >"$GH_STATE/issues/12/comments"
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: release recorded" "$(comments_of issue 12)" 'kind=release role=builder object=issue/12 queue=fb:ready'
+assert_contains "$AREA: release reason" "$(comments_of issue 12)" 'lease-expired'
+assert_contains "$AREA: work re-queued" "$(comments_of issue 12)" 'queued again as `fb:ready`'
+assert_eq "$AREA: new claim is live" "$(labels_of issue 12)" 'fb:wip:builder'
+assert_eq "$AREA: dispatched again" "$(launches)" '1'
+
+# --- a live lease is left alone -------------------------------------------
+scene 'live lease'
+make_issue 12 'Add the board' fb:wip:builder
+printf '%s\n<!-- fb-team:sep -->\n' \
+    "<!-- fb-team:v1 kind=claim role=builder object=issue/12 queue=fb:ready agent=builder@live-1 until=$(( $(date +%s) + 3600 )) -->" \
+    >"$GH_STATE/issues/12/comments"
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: nothing dispatched" "$out" 'dispatched=0'
+assert_absent "$AREA: no release" "$(comments_of issue 12)" 'kind=release'
+assert_eq "$AREA: no launch" "$(launches)" '0'
+
+# --- the planner runs only when the team is idle --------------------------
+scene 'planner'
+make_issue 100 'Team log' fb:log
+out=$(fbteam tick)
+assert_contains "$AREA: planner dispatched" "$out" 'dispatch=ok role=planner task=issue/100 name=planner-issue-100'
+assert_contains "$AREA: planner argv" "$(cat "$FAKE_DIR/supervisor.log")" \
+    '--issue 100 --name planner-issue-100 --branch fb/planner/issue-100 --base main'
+assert_contains "$AREA: planner claimed" "$(labels_of issue 100)" 'fb:wip:planner'
+
+scene 'planner waits'
+make_issue 100 'Team log' fb:log
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick)
+assert_contains "$AREA: builder first" "$out" 'role=builder task=issue/12'
+assert_absent "$AREA: no planner over a build" "$out" 'role=planner'
+
+run_tool fbteam tick --no-plan --max-parallel 1
+assert_eq "$AREA: --no-plan leaves the log alone" "$(labels_of issue 100)" 'fb:log'
+
+# --- a pull request is the reviewer's task -------------------------------
+scene 'review'
+make_pr 7 'Board renderer' fb:review
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: reviewer dispatched" "$out" 'dispatch=ok role=reviewer task=pr/7'
+assert_contains "$AREA: reviewer argv" "$(cat "$FAKE_DIR/supervisor.log")" \
+    '--issue 7 --name reviewer-pr-7 --branch fb/reviewer/pr-7'
+assert_contains "$AREA: pull request claimed" "$(labels_of pr 7)" 'fb:wip:reviewer'
+
+# --- a change round continues the pull request's branch -------------------
+scene 'change round'
+make_pr 7 'Board renderer' fb:changes
+set_head pr 7 'fb/builder/issue-12'
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: builder takes the round" "$out" 'dispatch=ok role=builder task=pr/7'
+assert_contains "$AREA: base is the head" "$(cat "$FAKE_DIR/supervisor.log")" '--base fb/builder/issue-12'
+assert_contains "$AREA: push updates the pull request" \
+    "$(cat '.team/briefs/builder-pr-7.md')" 'git push -u origin HEAD:fb/builder/issue-12'
+finish
