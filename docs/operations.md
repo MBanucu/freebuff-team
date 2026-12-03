@@ -89,7 +89,9 @@ fb-team tick --gap reviewer=1800 --gap builder=60
 
 The last dispatch of each role is kept in `.team/last-dispatch-ROLE`, so a new
 process respects it too; a role whose gap has not elapsed is skipped and the
-tick names it (`gap=reviewer wait=1740s`). `--gap ROLE=0` turns it off for that
+tick names it (`gap=reviewer wait=1740s`), and `status`/the board print the
+same `gap role=reviewer wait=1740s` line from `.team/last-dispatch-ROLE` while
+the wait stands — an empty queue with a reason instead of an idle one. `--gap ROLE=0` turns it off for that
 role, and a role with no `--gap` and no default keeps today's behavior.
 
 ### One model per role

@@ -42,6 +42,11 @@ QUEUES = (
 # with no entry reads `-` rather than the client's default name.
 MODELS_ENV = "FB_TEAM_MODELS"
 
+# The tick's per-role launch spacing (#29), read here so an empty queue has a
+# reason: the reviewer waits 1800 s unless FB_TEAM_GAPS says otherwise (#38).
+GAPS_ENV = "FB_TEAM_GAPS"
+DEFAULT_GAPS = {"reviewer": 1800}
+
 WIP_LABEL = "fb:wip:{}"
 BLOCKED_LABEL = "fb:blocked"
 MARKER = re.compile(r"<!--\s*fb-team:v1\s+(?P<fields>[^>]*?)\s*-->")
@@ -208,12 +213,44 @@ def role_models(spec: str) -> list[dict]:
     return [{"role": role, "model": wanted.get(role)} for role in ROLES]
 
 
+def role_gaps(team_dir: Path, spec: str, now: int) -> list[dict]:
+    """The roles still inside their dispatch gap, with the wait left (#38).
+
+    `.team/last-dispatch-ROLE` is the epoch the tick wrote; a missing or
+    unreadable file is not a row, and a role with no gap is not a row either.
+    """
+    wanted: dict[str, int] = dict(DEFAULT_GAPS)
+    for pair in spec.replace(",", " ").split():
+        if "=" not in pair:
+            continue
+        role, secs = pair.split("=", 1)
+        if role not in ROLES or not secs.isdigit():
+            continue
+        wanted[role] = int(secs)
+    rows = []
+    for role in ROLES:
+        gap = wanted.get(role, 0)
+        if gap <= 0:
+            continue
+        try:
+            last = int((team_dir / f"last-dispatch-{role}").read_text().split()[0])
+        except (OSError, ValueError, IndexError):
+            continue
+        left = last + gap - now
+        if left > 0:
+            rows.append(
+                {"role": role, "wait_seconds": left, "gap_seconds": gap}
+            )
+    return rows
+
+
 def build(
     snapshot: dict,
     now: int,
     paused: bool,
     loop: dict | None = None,
     models: list[dict] | None = None,
+    gaps: list[dict] | None = None,
 ) -> dict:
     groups = {
         "issue": snapshot.get("issues") or [],
@@ -306,6 +343,7 @@ def build(
         "wip": wip,
         "blocked": blocked,
         "models": models if models is not None else role_models(""),
+        "gaps": gaps if gaps is not None else [],
     }
     # An absent report is a fact (no loop has ticked here), so it is left out of
     # the JSON rather than rendered as an invented empty object.
@@ -387,6 +425,12 @@ def render_text(board: dict) -> str:
                 role=paused_role["role"], until=paused_role["until"]
             )
         )
+    for row in board.get("gaps") or []:
+        lines.append(
+            "gap role={role} wait={wait}s".format(
+                role=row["role"], wait=row["wait_seconds"]
+            )
+        )
     for row in board.get("models") or []:
         lines.append(
             "model role={role} name={name}".format(
@@ -454,6 +498,16 @@ def render_markdown(board: dict) -> str:
         lines += [
             "Role `{}` is paused by a vendor strike until {}.".format(
                 paused_role["role"], paused_role["until"]
+            ),
+            "",
+        ]
+    gaps = board.get("gaps") or []
+    if gaps:
+        lines += [
+            "Waiting on a gap: "
+            + " · ".join(
+                "{} {}s".format(row["role"], row["wait_seconds"])
+                for row in gaps
             ),
             "",
         ]
@@ -540,6 +594,7 @@ def main(argv: list[str]) -> int:
         paused,
         read_loop(Path(args.team_dir)),
         role_models(os.environ.get(MODELS_ENV, "")),
+        role_gaps(Path(args.team_dir), os.environ.get(GAPS_ENV, ""), now),
     )
 
     if args.format == "json":
