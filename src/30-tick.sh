@@ -577,6 +577,8 @@ tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
     local concurrent_refused=0 backoff_seconds=$BACKOFF
+    local roles_done='' progress=1
+    local -a order=(integrator reviewer builder planner) active_roles=()
 
     gh_require
     refresh_main
@@ -599,37 +601,55 @@ tick_run() { # max_parallel lease_minutes
         return 0
     fi
     slots=$(( max - live ))
-    for role in integrator reviewer builder planner; do
-        [ "$slots" -gt 0 ] || break
-        # A planner is the last resort: it runs only when the other roles have
-        # nothing to do and nobody is working. A tick that just dispatched a
-        # builder is not an idle team, even though its queue is now empty.
+    # The priority order is kept, but it is a queue policy, not a starvation
+    # rule (#20): one task per role per round, so two free slots dispatch a
+    # reviewer and a builder instead of two reviews. A planner is still the
+    # last resort: it runs only when nobody else is working.
+    for role in "${order[@]}"; do
         if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
             continue
         fi
-        task=$(next_task "$role")
-        [ -n "$task" ] || continue
-        kind=${task%%|*}
-        rest=${task#*|}
-        n=${rest%%|*}
-        queue=${rest#*|}
-        [ "$queue" != "$rest" ] || queue=''
-        rc=0
-        dispatch "$role" "$kind" "$n" "$queue" "$lease" || rc=$?
-        if [ "$rc" -eq 0 ]; then
-            dispatched=$(( dispatched + 1 ))
-            slots=$(( slots - 1 ))
-        elif [ "$rc" -eq 2 ]; then
-            # A concurrency refusal that exhausted its retry: the claim is
-            # already released and the task re-queued. Keep dispatching the
-            # next role instead of stalling the whole tick (issue #25).
-            concurrent_refused=1
-            refused=1
-            continue
-        else
-            refused=1
-            break
-        fi
+        [ -n "$(next_task "$role")" ] && active_roles+=("$role")
+    done
+    while [ "$slots" -gt 0 ] && [ "$progress" = 1 ] && [ ${#active_roles[@]} -gt 0 ]; do
+        progress=0
+        for role in "${active_roles[@]}"; do
+            [ "$slots" -gt 0 ] || break
+            # A planner never shares a round with a working role.
+            if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
+                continue
+            fi
+            task=$(next_task "$role")
+            [ -n "$task" ] || continue
+            kind=${task%%|*}
+            rest=${task#*|}
+            n=${rest%%|*}
+            queue=${rest#*|}
+            [ "$queue" != "$rest" ] || queue=''
+            rc=0
+            dispatch "$role" "$kind" "$n" "$queue" "$lease" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                dispatched=$(( dispatched + 1 ))
+                slots=$(( slots - 1 ))
+                progress=1
+                case "$roles_done" in
+                    *"$role"*) ;;
+                    '') roles_done=$role ;;
+                    *) roles_done=$roles_done,$role ;;
+                esac
+                # Move to the next role before giving this one a second slot.
+            elif [ "$rc" -eq 2 ]; then
+                # A concurrency refusal that exhausted its retry: the claim is
+                # already released and the task re-queued. Keep dispatching the
+                # next role instead of stalling the whole tick (issue #25).
+                concurrent_refused=1
+                refused=1
+                continue
+            else
+                refused=1
+                break 2
+            fi
+        done
     done
     LOOP_DISPATCHED=$dispatched
     if [ "$refused" -ne 0 ]; then
@@ -647,7 +667,7 @@ tick_run() { # max_parallel lease_minutes
         LOOP_BACKOFF_UNTIL=$(iso_at $(( $(now) + backoff_seconds )))
     fi
     loop_write
-    say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched"
+    say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched roles=${roles_done:--}"
     [ "$refused" -eq 0 ] || return 2
     return 0
 }

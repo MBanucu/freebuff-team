@@ -159,9 +159,13 @@ A tick fills free slots up to `--max-parallel` (default 2) in this order:
 | 3 | builder | the lowest-numbered change round, else the lowest-numbered issue | `fb:changes` on a PR, then `fb:ready` on an issue |
 | 4 | planner | the next one to three issues, only when nobody is working and every other queue is empty | none — a local lease |
 
-Lowest number first is the only priority rule, and it is deliberate: the tool
-does not read a priority field, so an issue's order is the order someone cared
-enough to write it. A planner keeps `fb:ready` at three issues or fewer; a longer
+A tick gives each able role one slot per round and only then a second, so the
+order is a priority for the first slot, not a rule that starves a lower role
+when two reviews and a build queue compete for two slots (#20).
+
+Lowest number first is the only priority inside a role, and it is deliberate:
+the tool does not read a priority field, so an issue's order is the order
+someone cared enough to write it. A planner keeps `fb:ready` at three issues or fewer; a longer
 queue is a wish list.
 
 The planner is the loop's answer to "what now?". It is also the one role that

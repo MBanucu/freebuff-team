@@ -68,6 +68,34 @@ assert_contains "$AREA: oldest issue first" "$(cat "$FAKE_DIR/supervisor.log")" 
 assert_eq "$AREA: only one launch" "$(launches)" '1'
 assert_eq "$AREA: the second issue waits" "$(labels_of issue 13)" 'fb:ready'
 
+# --- two slots are a reviewer and a builder, not two reviews (#20) --------
+scene 'fair slots'
+make_pr 7 'Board renderer' fb:review
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 2)
+assert_contains "$AREA: reviewer and builder share two slots" "$out" \
+    'dispatched=2 roles=reviewer,builder'
+assert_eq "$AREA: one review and one build launched" "$(launches)" '2'
+assert_contains "$AREA: the review is claimed" "$(labels_of pr 7)" 'fb:wip:reviewer'
+assert_contains "$AREA: the build is claimed" "$(labels_of issue 12)" 'fb:wip:builder'
+
+# The priority order is still the first-slot rule: one slot goes to the review.
+scene 'fair slots one'
+make_pr 7 'Board renderer' fb:review
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 1)
+assert_contains "$AREA: one slot still reviews first" "$out" 'dispatched=1 roles=reviewer'
+assert_eq "$AREA: the build waits for the next tick" "$(labels_of issue 12)" 'fb:ready'
+
+# Two approvals do not take both slots while a build is queued.
+scene 'fair slots approvals'
+make_pr 7 'First landed' fb:approved
+make_pr 8 'Second landed' fb:approved
+make_issue 12 'Add the board' fb:ready
+out=$(fbteam tick --no-plan --max-parallel 2)
+assert_contains "$AREA: one merge and one build" "$out" 'dispatched=2 roles=integrator,builder'
+assert_eq "$AREA: one pull request stays approved" "$(labels_of pr 8)" 'fb:approved'
+
 # --- the queue is oldest first, not the newest the fake gh answers first ---
 # gh answers newest first, so a tick that took the first line would dispatch
 # whatever was filed last and starve the work a person filed first.
