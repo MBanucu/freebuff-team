@@ -52,9 +52,9 @@ that closed nothing:
 gh pr edit <number> --remove-label fb:wip:integrator
 ```
 
-Comment on the team log: what landed, the issue number, and the next thing the
-queue now unblocks. One or two lines. That comment is the team's changelog;
-nothing else needs to keep one.
+Comment on the merged pull request: what landed, the issue number, and what the
+queue now unblocks. One or two lines, on the pull request itself — it is the
+only record the work needs, and it is where a person will look.
 
 ## Never
 

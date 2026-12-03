@@ -34,7 +34,6 @@ The tool creates all of them in `fb-team init`.
 | `fb:review` | pull request | waiting for a reviewer | builder |
 | `fb:approved` | pull request | approved, waiting for the integrator | reviewer |
 | `fb:blocked` | issue or PR | a person has to decide something | any role |
-| `fb:log` | issue | the team log the loop comments into | `fb-team init` |
 | `fb:wip:planner` | issue | a planner holds this task | `fb-team tick` |
 | `fb:wip:builder` | issue or PR | a builder holds this task | `fb-team tick` |
 | `fb:wip:reviewer` | PR | a reviewer holds this task | `fb-team tick` |
@@ -144,7 +143,7 @@ A tick fills free slots up to `--max-parallel` (default 2) in this order:
 | 1 | integrator | the lowest-numbered approved pull request | `fb:approved` |
 | 2 | reviewer | the lowest-numbered pull request awaiting review | `fb:review` |
 | 3 | builder | the lowest-numbered change round, else the lowest-numbered issue | `fb:changes` on a PR, then `fb:ready` on an issue |
-| 4 | planner | the team log issue, only when nobody is working and every other queue is empty | `fb:log` |
+| 4 | planner | the next one to three issues, only when nobody is working and every other queue is empty | none — a local lease |
 
 Lowest number first is the only priority rule, and it is deliberate: the tool
 does not read a priority field, so an issue's order is the order someone cared
@@ -154,6 +153,14 @@ queue is a wish list.
 The planner is the loop's answer to "what now?". It is also the one role that
 could bury a queue under a planning round, so it only runs when the team is
 idle: no live claim and no dispatch in the same tick.
+
+The planner is the only role with no GitHub object to claim, because its output
+— the issues — does not exist until it writes them. Its claim is therefore the
+one exception: a lease file, `.team/planner.lease`, carrying `until=<epoch>`
+and the session name. It expires exactly like a marker lease, a failed launch
+removes it, and it is local for the same reason `PAUSED` is: there is no object
+on GitHub to hold it, and inventing one (a "log" issue) would be a second
+communication channel beside the issues themselves.
 
 ## The change round
 

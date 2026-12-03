@@ -103,7 +103,7 @@ whole install: `chmod +x` and run.
 Then, in the repository the team should work on:
 
 ```bash
-fb-team init          # labels + the "Team log" issue; safe to re-run
+fb-team init          # the label set; safe to re-run, creates no issue
 ```
 
 ## Quickstart
@@ -126,8 +126,8 @@ fb-team status
 ```
 
 To give the team its first task, write an issue with a `## Acceptance` block and
-label it `fb:ready`. The planner will do that itself once the queue is empty, if
-the repository has a team log (`fb-team init` creates one).
+label it `fb:ready`. The planner will do that itself once the queue is empty;
+there is no log issue to write to, because the issues are the conversation.
 
 ## The loop
 
@@ -156,7 +156,7 @@ work when `gh` does not.
 
 | Command | What it does |
 | --- | --- |
-| `fb-team init [--dry-run]` | create the label set and the team log issue; idempotent |
+| `fb-team init [--dry-run]` | create the label set; idempotent, creates no issue |
 | `fb-team tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]` | one reconcile + dispatch round |
 | `fb-team run [--interval S] [--max-ticks N] [--backoff S] [tick flags]` | tick forever |
 | `fb-team status [--json\|--markdown]` | queues, leases, blocked tasks (needs `python3`) |

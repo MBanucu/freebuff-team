@@ -10,7 +10,8 @@ budget, and recovering when something sticks.
 2. `spawn-freebuff-agent` is on `PATH` and can start one session by hand. If it
    cannot, the team cannot either — the supervisor's `status` and `stop` are the
    tools you will need at 3am.
-3. `fb-team init` created the labels and the `Team log` issue.
+3. `fb-team init` created the label set (it creates no issue: the tasks are
+   the issues).
 4. The repository has a `VISION.md` and an `AGENTS.md`. The charters point every
    agent at both; without them a builder invents conventions.
 5. Try `fb-team tick --dry-run` and read the plan. If it names a task you did

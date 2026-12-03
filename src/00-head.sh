@@ -19,14 +19,15 @@
 #   the brief a role receives [src/20-brief.sh]
 #     valid_role, render_brief, brief_footer, cmd_brief
 #   the tick [src/30-tick.sh]
-#     marker, agent_id, claim_field, default_queue, log_issue, paused
+#     marker, agent_id, claim_field, default_queue, paused
 #     claim, release_claim, reconcile, wip_count, first_number, starved
+#     planner_lease, planner_hold, planner_release, planner_busy
 #     next_task, dispatch, launch, tick_run, cmd_tick
 #   the loop [src/40-run.sh]
 #     cmd_run
 #   the other commands [src/50-commands.sh]
-#     label_spec, log_body, cmd_init, cmd_pause, cmd_resume, board_run
-#     cmd_status, cmd_board
+#     label_spec, cmd_init, cmd_pause, cmd_resume, board_run
+#     cmd_status, cmd_board, cmd_ask, cmd_send
 #   the manual [src/70-help.sh]
 #     usage, usage_for
 #   the dispatch [src/99-dispatch.sh]
@@ -41,7 +42,6 @@ LABEL_READY='fb:ready'
 LABEL_CHANGES='fb:changes'
 LABEL_REVIEW='fb:review'
 LABEL_APPROVED='fb:approved'
-LABEL_LOG='fb:log'
 LABEL_WIP='fb:wip'
 
 # The marker every comment this tool writes starts with. A reader greps for it;

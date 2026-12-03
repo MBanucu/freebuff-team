@@ -56,18 +56,18 @@ assert_contains "$AREA: missing supervisor named" "$OUT" 'supervisor=missing'
 assert_eq "$AREA: claim released" "$(labels_of issue 12)" 'fb:ready'
 unset FB_TEAM_SUPERVISOR
 
-# --- init is idempotent ---------------------------------------------------
+# --- init is idempotent, and creates no issue of its own ------------------
 scene 'init'
 out=$(fbteam init)
 assert_contains "$AREA: label created" "$out" 'label=ok name=fb:ready'
 assert_contains "$AREA: wip label created" "$out" 'label=ok name=fb:wip:integrator'
-assert_contains "$AREA: log created" "$out" 'log=created issue=100'
-assert_eq "$AREA: log title" "$(cat "$GH_STATE/issues/100/title")" 'Team log'
-assert_contains "$AREA: log label" "$(labels_of issue 100)" 'fb:log'
+assert_absent "$AREA: init creates no issue" "$out" 'issue='
+assert_absent "$AREA: no log label any more" "$(cat "$GH_STATE/labels")" 'fb:log'
+assert_eq "$AREA: no issue exists" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '0'
 
 out=$(fbteam init)
-assert_contains "$AREA: second init finds the log" "$out" 'log=existing issue=100'
-assert_eq "$AREA: no second issue" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '1'
+assert_contains "$AREA: second init is harmless" "$out" 'label=ok name=fb:ready'
+assert_eq "$AREA: still no issue" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '0'
 
 scene 'init dry run'
 out=$(fbteam init --dry-run)
