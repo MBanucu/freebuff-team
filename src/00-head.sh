@@ -88,6 +88,10 @@ INTERVAL=${FB_TEAM_INTERVAL:-300}
 BACKOFF=${FB_TEAM_BACKOFF:-900}
 AUTO_STOP=${FB_TEAM_AUTO_STOP:-0}
 GAPS=${FB_TEAM_GAPS:-reviewer=1800}
+# Per-role model: ROLE:NAME. The vendor allows one concurrent session per
+# model, so spreading roles over models is what makes them parallel at all
+# (#15). Empty means every role launches on the client's own default.
+MODELS=${FB_TEAM_MODELS:-}
 
 # Per-invocation state, set by tick's parser.
 DRY_RUN=no
