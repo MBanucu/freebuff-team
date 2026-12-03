@@ -148,7 +148,7 @@ export FAKE_SUPERVISOR_REFUSE
 out=$(fbteam tick --no-plan)
 unset FAKE_SUPERVISOR_REFUSE
 assert_contains "$AREA: the strike blocks the task" "$out" \
-    'dispatch=blocked role=builder task=issue/12 reason=vendor-strike'
+    'dispatch=blocked role=builder task=issue/12 name=builder-issue-12 reason=vendor-strike'
 assert_contains "$AREA: the task is blocked, not re-queued" "$(labels_of issue 12)" 'fb:blocked'
 check "$AREA: the role pause is written" test -f '.team/paused-role-builder'
 assert_contains "$AREA: the pause names its reset" "$(cat '.team/paused-role-builder')" 'until='
