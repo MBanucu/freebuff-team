@@ -38,6 +38,13 @@ public final class Board {
     /** The one marker the tool writes; an agent's prose without it is not a lease. */
     private static final Pattern MARKER =
             Pattern.compile("<!--\\s*fb-team:v1\\s+([^>]*?)\\s*-->");
+    /**
+     * The reason line the tick writes under a blocked task's marker:
+     * {@code Blocked: brief-refused}. It is the same line tools/board.py reads,
+     * so a task's reason reaches the phone without a second field on GitHub.
+     */
+    private static final Pattern BLOCKED =
+            Pattern.compile("^Blocked:\\s+(\\S+)", Pattern.MULTILINE);
 
     private Board() {
     }
@@ -110,9 +117,23 @@ public final class Board {
         }
     }
 
+    /** A task waiting on a person, with the reason the tick wrote on it. */
+    public static final class Blocked {
+        public final int number;
+        public final String title;
+        public final String reason;
+
+        Blocked(Item item, String reason) {
+            this.number = item.number;
+            this.title = item.title;
+            this.reason = reason;
+        }
+    }
+
     public static final class Snapshot {
         public final List<Queue> queues = new ArrayList<>();
         public final List<Lease> leases = new ArrayList<>();
+        public final List<Blocked> blocked = new ArrayList<>();
     }
 
     /** Now, in epoch seconds, the unit the markers count in. */
@@ -141,9 +162,10 @@ public final class Board {
     /**
      * The five queue counts and the live leases.
      *
-     * {@code comments} holds each claimed task's comment bodies, the same read a
-     * person makes on the website: the newest marker for the holding role is
-     * the lease, and a claim label without one is not live.
+     * {@code comments} holds each claimed or blocked task's comment bodies, the
+     * same read a person makes on the website: the newest marker for the holding
+     * role is the lease, a claim label without one is not live, and a blocked
+     * task's reason is the {@code Blocked: code} line the tick wrote.
      */
     public static Snapshot compute(List<Item> items, Map<Integer, String> comments, long now) {
         Snapshot snapshot = new Snapshot();
@@ -192,7 +214,36 @@ public final class Board {
                 return Integer.valueOf(left.remaining).compareTo(right.remaining);
             }
         });
+
+        for (Item item : items) {
+            if (item.labels.contains("fb:blocked")) {
+                snapshot.blocked.add(new Blocked(
+                        item, blockedReason(comments.get(item.number))));
+            }
+        }
+        // Lowest number first, the order the queues and tools/board.py use.
+        Collections.sort(snapshot.blocked, new Comparator<Blocked>() {
+            @Override
+            public int compare(Blocked left, Blocked right) {
+                return Integer.valueOf(left.number).compareTo(right.number);
+            }
+        });
         return snapshot;
+    }
+
+    /** The reason code from the newest {@code Blocked: code} line, or "". */
+    static String blockedReason(String commentsJson) {
+        String reason = "";
+        if (commentsJson == null) {
+            return reason;
+        }
+        for (Object raw : Json.array(Json.parse(commentsJson))) {
+            Matcher match = BLOCKED.matcher(Json.string(Json.object(raw), "body"));
+            while (match.find()) {
+                reason = match.group(1);
+            }
+        }
+        return reason;
     }
 
     /** The newest marker per role in one task's comments. */
@@ -248,6 +299,15 @@ public final class Board {
                     .append("  ·  ").append(leaseText(lease)).append('\n');
             out.append("      ").append(lease.agent.isEmpty() ? "-" : cut(lease.agent, 20))
                     .append("  ").append(cut(lease.title, 20)).append('\n');
+        }
+        out.append('\n').append("BLOCKED").append('\n');
+        if (snapshot.blocked.isEmpty()) {
+            out.append("  nothing waits on a person").append('\n');
+        }
+        for (Blocked row : snapshot.blocked) {
+            out.append("  #").append(row.number).append("  ")
+                    .append(row.reason.isEmpty() ? "blocked" : row.reason).append('\n');
+            out.append("      ").append(cut(row.title, 20)).append('\n');
         }
         out.append('\n').append("read-only · no token · github.com is the truth").append('\n');
         return out.toString();

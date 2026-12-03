@@ -5,6 +5,15 @@
 set -uo pipefail
 
 log=${FAKE_DIR:?FAKE_DIR must name the fake state directory}/supervisor.log
+
+# `status` is how the tick asks whether a session is still running: the names in
+# $FAKE_DIR/live-sessions are the live ones. It is not a launch, so it stays out
+# of the log the launch assertions count.
+if [ "${1:-}" = status ]; then
+    [ -f "$FAKE_DIR/live-sessions" ] && cat "$FAKE_DIR/live-sessions"
+    exit 0
+fi
+
 printf '%s\n' "$*" >>"$log"
 
 if [ -n "${FAKE_SUPERVISOR_REFUSE:-}" ]; then

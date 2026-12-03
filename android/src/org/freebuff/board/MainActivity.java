@@ -150,7 +150,9 @@ public final class MainActivity extends Activity {
         List<Board.Item> items = Board.items(issues);
         Map<Integer, String> comments = new HashMap<>();
         for (Board.Item item : items) {
-            if (item.role() == null) {
+            // A blocked task's comment is where its reason lives, so it is read
+            // even though no agent holds it.
+            if (item.role() == null && !item.labels.contains("fb:blocked")) {
                 continue;
             }
             comments.put(item.number, github.get(

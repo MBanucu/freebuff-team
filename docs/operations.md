@@ -88,7 +88,7 @@ queue role=builder label=fb:ready kind=issue count=3 oldest=12
 queue role=builder label=fb:changes kind=pr count=0 oldest=-
 ...
 wip role=builder task=issue/12 agent=builder@phone-4411 remaining=41
-blocked task=issue/9 title=Pick a license
+blocked task=issue/9 title=Pick a license reason=brief-refused
 ```
 
 The `loop` line is the last tick's own report, kept in `.team/loop.json`:
@@ -103,6 +103,10 @@ loop state=backoff reason=dispatch-refused until=2026-12-03T14:17:11Z attempt=bu
 `loop state=not-running` means no tick has written on this machine yet. The
 file is a report, not a decision: no tick reads it, deleting it costs one tick,
 and it is replaced by `mv` so a reader never sees it half-written.
+
+The `reason=` code is `-` for a task a person blocked by hand, and one of
+`brief-refused`, `branch-exists`, `worktree-exists` or `missing-tool` for one
+the tick blocked after a refusal (see [Recovery](#recovery)).
 
 `--json` is the same data for a script (`"loop"` is absent when no tick has run),
 `fb-team board > BOARD.md` is the Markdown version to commit or paste. The
@@ -136,6 +140,16 @@ are real, or the leases are stale and the next reconcile will release them.
 **The loop refuses everything with `launch=no`.** Read the supervisor's line: a
 strike and an hours refusal are the vendor's, a missing tmux/freebuff is the
 machine's. The team's tick is not the problem.
+
+**A task is labelled `fb:blocked` after a refused dispatch.** The supervisor
+said something no retry fixes — it has already refused that brief, the branch or
+worktree is a leftover from a session that is not running, or a preflight tool
+is missing — so the tick released the claim, wrote one comment quoting the
+sentence and naming the fix, and stopped dispatching the task. Do what the
+comment says, then move the label back to `fb:ready` (or `fb:changes` for a pull
+request). A refusal a retry can fix (a concurrency limit, the launch gap, a
+network error, a worktree a live session still holds) never blocks anything: the
+task goes back to its queue and the next tick tries again.
 
 **The vision is done.** Do not leave the planner inventing work: change
 `VISION.md` through a `vision` pull request, then `fb-team pause`. A loop with

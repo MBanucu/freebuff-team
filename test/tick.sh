@@ -175,4 +175,83 @@ assert_contains "$AREA: builder takes the round" "$out" 'dispatch=ok role=builde
 assert_contains "$AREA: base is the head" "$(cat "$FAKE_DIR/supervisor.log")" '--base fb/builder/issue-12'
 assert_contains "$AREA: push updates the pull request" \
     "$(cat '.team/briefs/builder-pr-7.md')" 'git push -u origin HEAD:fb/builder/issue-12'
+
+# --- a refusal no retry can fix ends the task, once ------------------------
+# The 2026-12-03 case: the supervisor answered every dispatch of issue/2 with
+# the same sentence, the tick re-queued it, and the labels were rewritten every
+# interval. That is a decision for a person, not a delay.
+scene 'terminal refusal'
+make_issue 2 'Part of #7' fb:ready
+FAKE_SUPERVISOR_REFUSE='refusing a brief Freebuff already refused: rejected as scripted or automated use'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_eq "$AREA: a permanent refusal fails the tick" "$RC" '2'
+assert_contains "$AREA: the block is named" "$OUT" \
+    'dispatch=blocked role=builder task=issue/2 name=builder-issue-2 reason=brief-refused'
+assert_eq "$AREA: blocked replaces the queue" "$(labels_of issue 2)" 'fb:blocked'
+assert_contains "$AREA: the sentence is quoted verbatim" "$(comments_of issue 2)" \
+    '> launch=no reason=refusing a brief Freebuff already refused: rejected as scripted or automated use'
+report=$(cat .team/loop.json)
+assert_contains "$AREA: a block is the reported attempt" "$report" '"result": "blocked"'
+assert_contains "$AREA: the block reason is reported" "$report" '"reason": "brief-refused"'
+assert_contains "$AREA: the fix is named" "$(comments_of issue 2)" 'reword the issue'
+assert_eq "$AREA: one launch" "$(launches)" '1'
+
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: a blocked task is not dispatched again" "$out" 'dispatched=0'
+assert_eq "$AREA: no second launch" "$(launches)" '1'
+assert_eq "$AREA: still blocked" "$(labels_of issue 2)" 'fb:blocked'
+assert_eq "$AREA: one comment, not one per tick" \
+    "$(grep -c 'Blocked: brief-refused' <<<"$(comments_of issue 2)" || true)" '1'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- a vendor limit is still a delay --------------------------------------
+scene 'retryable refusal'
+make_issue 3 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='concurrent-session limit'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_eq "$AREA: a vendor limit fails the tick" "$RC" '2'
+assert_contains "$AREA: a vendor limit is reported" "$OUT" 'dispatch=no role=builder task=issue/3'
+assert_eq "$AREA: a vendor limit re-queues the task" "$(labels_of issue 3)" 'fb:ready'
+assert_absent "$AREA: a vendor limit blocks nothing" "$(labels_of issue 3)" 'fb:blocked'
+assert_contains "$AREA: a vendor limit is released" "$(comments_of issue 3)" 'launch-failed'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- a leftover branch or worktree is the task's, not the vendor's --------
+scene 'leftover branch'
+make_issue 4 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='branch already exists'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_contains "$AREA: a leftover branch blocks" "$OUT" \
+    'dispatch=blocked role=builder task=issue/4 name=builder-issue-4 reason=branch-exists'
+assert_eq "$AREA: the task waits on a person" "$(labels_of issue 4)" 'fb:blocked'
+assert_contains "$AREA: the branch fix is named" "$(comments_of issue 4)" 'delete the leftover branch'
+unset FAKE_SUPERVISOR_REFUSE
+
+# The same sentence is retryable while a live session still holds the worktree:
+# that session may yet push what it has.
+scene 'live worktree'
+make_issue 5 'Add the board' fb:ready
+printf 'name=builder-issue-5 state=running\n' >"$FAKE_DIR/live-sessions"
+FAKE_SUPERVISOR_REFUSE='worktree already exists'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_contains "$AREA: a live worktree is released" "$OUT" 'dispatch=no role=builder task=issue/5'
+assert_eq "$AREA: a live worktree stays queued" "$(labels_of issue 5)" 'fb:ready'
+assert_absent "$AREA: a live worktree is not blocked" "$(comments_of issue 5)" 'Blocked:'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- a missing preflight tool is a person's, not a retry's ----------------
+scene 'missing tool'
+make_issue 6 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='tmux: not found'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+assert_contains "$AREA: a missing tool blocks" "$OUT" \
+    'dispatch=blocked role=builder task=issue/6 name=builder-issue-6 reason=missing-tool'
+assert_contains "$AREA: the install is named" "$(comments_of issue 6)" 'install the missing tool'
+assert_eq "$AREA: the task waits on a person" "$(labels_of issue 6)" 'fb:blocked'
+unset FAKE_SUPERVISOR_REFUSE
 finish

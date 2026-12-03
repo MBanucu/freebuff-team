@@ -218,6 +218,102 @@ loop_write() {
     }
 }
 
+# A refusal is two different events wearing the same exit code. A retryable one
+# (a concurrency limit, the launch gap, a network blip, a worktree the live
+# session still holds) is the vendor's and goes away; releasing the claim and
+# re-queuing is right. A terminal one is the task's — Freebuff has already
+# refused this brief, the branch or worktree is a leftover nobody is running,
+# or a preflight tool is missing — and the next tick would only rewrite the same
+# labels and post the same comment. Issue #2 was dispatched on repeat for 45
+# minutes that way.
+#
+# A live session is the supervisor's answer, because it is the process that
+# knows what is running. An unreadable `status` reads as "no live session": a
+# wrong block costs a person one label move, while a wrong retry costs a queue
+# that never drains.
+live_session() { # name
+    have "$SUPERVISOR" || return 1
+    "$SUPERVISOR" status 2>/dev/null |
+        grep -Eq "(^|[^[:alnum:]-])$1([^[:alnum:]-]|$)"
+}
+
+missing_tool() { # text
+    case $1 in
+        *tmux*|*freebuff*|*Freebuff*) ;;
+        *) return 1 ;;
+    esac
+    case $1 in
+        *'not found'*|*'not installed'*|*missing*|*'no such file'*) return 0 ;;
+    esac
+    return 1
+}
+
+# refusal_reason TEXT NAME -> the terminal reason, or nothing when a retry can
+# still fix it. NAME is the session name, which is also its branch and worktree.
+refusal_reason() {
+    local text=$1 name=$2
+    case $text in
+        *'brief-refused'*|*'already refused'*|*'scripted or automated'*)
+            printf '%s' 'brief-refused'
+            return 0
+            ;;
+    esac
+    # A live session may still push what it has, so a collision with it is a
+    # delay; the same sentence with nobody running is a leftover to clean up.
+    live_session "$name" && return 0
+    case $text in
+        *'branch already exists'*)
+            printf '%s' 'branch-exists'
+            return 0
+            ;;
+        *'worktree already exists'*)
+            printf '%s' 'worktree-exists'
+            return 0
+            ;;
+    esac
+    if missing_tool "$text"; then
+        printf '%s' 'missing-tool'
+    fi
+    return 0
+}
+
+# What a person can do about a terminal refusal, in one sentence. While a task
+# is blocked its comment is its only voice, so it says the fix, not the code.
+blocked_hint() {
+    case $1 in
+        brief-refused) printf '%s' 'reword the issue so the brief reads differently' ;;
+        branch-exists) printf '%s' 'delete the leftover branch' ;;
+        worktree-exists)
+            printf '%s' "remove the leftover worktree, or launch the session with the supervisor's --force"
+            ;;
+        missing-tool) printf '%s' 'install the missing tool on this machine' ;;
+        *) printf '%s' 'read the refusal above and unblock the task when it is fixed' ;;
+    esac
+}
+
+# block_claim KIND N ROLE REASON AGENT SAID -> the one comment a terminal
+# refusal gets, and `fb:blocked` instead of a queue. One comment, because the
+# refusal happens once: repeating it every interval is what made issue #2 look
+# busy instead of stuck. `Blocked: REASON` is the line tools/board.py and the
+# phone read, so the reason follows the task to every view.
+block_claim() {
+    local kind=$1 n=$2 role=$3 reason=$4 agent=$5 said=$6
+    local obj="$kind/$n" body
+    if [ "$DRY_RUN" = yes ]; then
+        say "would-block role=$role task=$obj reason=$reason"
+        return 0
+    fi
+    edit_labels "$kind" "$n" --remove-label "$LABEL_WIP:$role" || true
+    body=$(marker event - "$obj" '-' "$agent" 0)
+    body+=$'\n'"Blocked: $reason — no retry can fix this. A person can $(blocked_hint "$reason"), then move the task back to its queue."
+    if [ -n "$said" ]; then
+        body+=$'\n\n'"The supervisor said:"$'\n\n'
+        body+=$(printf '%s\n' "$said" | sed 's/^/> /')
+    fi
+    comment_on "$kind" "$n" "$body" || true
+    edit_labels "$kind" "$n" --add-label "$LABEL_BLOCKED" || true
+}
+
 # next_task ROLE -> "kind|number|queue", or nothing. The delimiter is `|`
 # because a label contains a colon.
 next_task() {
@@ -260,7 +356,7 @@ next_task() {
 # leaves a live session nobody can see and two ticks dispatching it.
 dispatch() {
     local role=$1 kind=$2 n=$3 queue=$4 lease=$5
-    local obj agent until name branch brief title
+    local obj agent until name branch brief title reason=''
     local base=$BASE push_to=''
 
     agent=$(agent_id "$role")
@@ -311,12 +407,24 @@ dispatch() {
         say "dispatch=ok role=$role task=$obj name=$name"
         return 0
     fi
+    # The attempt is the report's record of this failure: a terminal refusal is
+    # `blocked` with the reason the task now carries, a retryable one is
+    # `refused` with whatever reason the supervisor named.
     LOOP_ATTEMPT_ROLE=$role
     LOOP_ATTEMPT_TASK=$obj
     LOOP_ATTEMPT_NAME=$name
+    LOOP_ATTEMPT_MESSAGE=$(launch_message)
+    # A planning round has no object to block, so it only ever releases.
+    [ "$kind" = plan ] || reason=$(refusal_reason "$LAUNCH_SAID" "$name")
+    if [ -n "$reason" ]; then
+        LOOP_ATTEMPT_RESULT=blocked
+        LOOP_ATTEMPT_REASON=$reason
+        block_claim "$kind" "$n" "$role" "$reason" "$agent" "$LAUNCH_SAID"
+        say "dispatch=blocked role=$role task=$obj name=$name reason=$reason"
+        return 1
+    fi
     LOOP_ATTEMPT_RESULT=refused
     LOOP_ATTEMPT_REASON=$(launch_reason)
-    LOOP_ATTEMPT_MESSAGE=$(launch_message)
     if [ "$kind" = plan ]; then
         planner_release
     else
@@ -331,7 +439,7 @@ dispatch() {
 # supervisor did not give.
 launch_reason() {
     local reason=''
-    reason=$(printf '%s\n' "$LAUNCH_OUT" | tr -d '\r' | awk '
+    reason=$(printf '%s\n' "$LAUNCH_SAID" | tr -d '\r' | awk '
         /launch=no/ {
             for (i = 1; i <= NF; i++)
                 if (index($i, "reason=") == 1) { print substr($i, 8); exit }
@@ -350,16 +458,17 @@ launch_reason() {
 # `launch=no ...` output. Its last non-empty line is the closest thing to one.
 launch_message() {
     local line=''
-    line=$(printf '%s\n' "$LAUNCH_OUT" | tr -d '\r' | awk 'NF { last = $0 } END { print last }')
+    line=$(printf '%s\n' "$LAUNCH_SAID" | tr -d '\r' | awk 'NF { last = $0 } END { print last }')
     [ -n "$line" ] || line="supervisor=missing cmd=$SUPERVISOR"
     printf '%s' "$line"
 }
 
 launch() { # role issue name branch brief title base
     local role=$1 issue=$2 name=$3 branch=$4 brief=$5 title=$6 base=$7
+    local rc=0 out
     local args=(start --issue "$issue" --name "$name" --branch "$branch" --base "$base" --task-file "$brief" --title "$title" --no-gh)
 
-    LAUNCH_OUT=''
+    LAUNCH_SAID=''
     LAUNCH_RC=0
     have "$SUPERVISOR" || {
         note "supervisor=missing cmd=$SUPERVISOR (FB_TEAM_SUPERVISOR names the binary)"
@@ -369,14 +478,16 @@ launch() { # role issue name branch brief title base
     if [ "$AUTO_STOP" = 1 ]; then
         args+=(--auto-stop)
     fi
-    LAUNCH_OUT=$("$SUPERVISOR" "${args[@]}" 2>&1) || LAUNCH_RC=$?
-    if [ -n "$LAUNCH_OUT" ]; then
-        printf '%s\n' "$LAUNCH_OUT" | sed 's/^/  /' >&2
+    out=$("$SUPERVISOR" "${args[@]}" 2>&1) || rc=$?
+    LAUNCH_RC=$rc
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" | sed 's/^/  /' >&2
     fi
-    if [ "$LAUNCH_RC" -ne 0 ]; then
-        note "supervisor=refused role=$role task=$issue rc=$LAUNCH_RC$(printf '%s' "$LAUNCH_OUT" | grep -m1 'launch=no' | sed 's/^/ /' || true)"
+    if [ "$rc" -ne 0 ]; then
+        LAUNCH_SAID=$out
+        note "supervisor=refused role=$role task=$issue rc=$rc$(printf '%s' "$out" | grep -m1 'launch=no' | sed 's/^/ /' || true)"
     fi
-    return "$LAUNCH_RC"
+    return "$rc"
 }
 
 tick_run() { # max_parallel lease_minutes
