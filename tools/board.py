@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -35,6 +36,11 @@ QUEUES = (
     ("reviewer", "fb:review", "pr", "waiting for a reviewer"),
     ("integrator", "fb:approved", "pr", "approved, waiting to merge"),
 )
+
+# The environment the tick reads for its per-role model (#15, #36). The board
+# resolves it the same way, last match winning, and invents nothing: a role
+# with no entry reads `-` rather than the client's default name.
+MODELS_ENV = "FB_TEAM_MODELS"
 
 WIP_LABEL = "fb:wip:{}"
 BLOCKED_LABEL = "fb:blocked"
@@ -184,7 +190,31 @@ def load_snapshot(path: Path) -> dict:
     return payload
 
 
-def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> dict:
+def role_models(spec: str) -> list[dict]:
+    """The per-role model the environment names, one row per role (#36).
+
+    `FB_TEAM_MODELS` is `ROLE:NAME` pairs separated by commas or whitespace,
+    last match winning, exactly as the tick parses `--model`. A role with no
+    entry keeps whatever the client uses, which this tool cannot name, so it
+    reads `null`.
+    """
+    wanted: dict[str, str] = {}
+    for pair in spec.replace(",", " ").split():
+        if ":" not in pair:
+            continue
+        role, name = pair.split(":", 1)
+        if role in ROLES and name:
+            wanted[role] = name
+    return [{"role": role, "model": wanted.get(role)} for role in ROLES]
+
+
+def build(
+    snapshot: dict,
+    now: int,
+    paused: bool,
+    loop: dict | None = None,
+    models: list[dict] | None = None,
+) -> dict:
     groups = {
         "issue": snapshot.get("issues") or [],
         "pr": snapshot.get("prs") or [],
@@ -275,6 +305,7 @@ def build(snapshot: dict, now: int, paused: bool, loop: dict | None = None) -> d
         "queues": queues,
         "wip": wip,
         "blocked": blocked,
+        "models": models if models is not None else role_models(""),
     }
     # An absent report is a fact (no loop has ticked here), so it is left out of
     # the JSON rather than rendered as an invented empty object.
@@ -356,6 +387,12 @@ def render_text(board: dict) -> str:
                 role=paused_role["role"], until=paused_role["until"]
             )
         )
+    for row in board.get("models") or []:
+        lines.append(
+            "model role={role} name={name}".format(
+                role=row["role"], name=row["model"] or "-"
+            )
+        )
     lines.append(f"generated={board['generated']}")
     for queue in board["queues"]:
         oldest = queue["oldest"] if queue["oldest"] is not None else "-"
@@ -421,6 +458,12 @@ def render_markdown(board: dict) -> str:
             "",
         ]
     lines += [
+        "Models: "
+        + " · ".join(
+            "{} `{}`".format(row["role"], row["model"] or "-")
+            for row in board.get("models") or []
+        ),
+        "",
         "Goal: [VISION.md](VISION.md) · rules: [docs/protocol.md](docs/protocol.md)",
         "",
         "## Queues",
@@ -491,7 +534,13 @@ def main(argv: list[str]) -> int:
         else snapshot_from_gh(args.gh, args.limit)
     )
     now = args.now if args.now is not None else int(datetime.now(timezone.utc).timestamp())
-    board = build(snapshot, now, paused, read_loop(Path(args.team_dir)))
+    board = build(
+        snapshot,
+        now,
+        paused,
+        read_loop(Path(args.team_dir)),
+        role_models(os.environ.get(MODELS_ENV, "")),
+    )
 
     if args.format == "json":
         print(json.dumps(board, indent=2, sort_keys=True))
