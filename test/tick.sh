@@ -30,6 +30,8 @@ assert_contains "$AREA: claim marker" "$(comments_of issue 12)" 'kind=claim role
 assert_contains "$AREA: lease written" "$(comments_of issue 12)" 'until='
 check "$AREA: brief written" test -s '.team/briefs/builder-issue-12.md'
 assert_contains "$AREA: brief is the charter" "$(cat '.team/briefs/builder-issue-12.md')" 'You are the builder'
+assert_contains "$AREA: the dispatched brief lets CI prove the work" \
+    "$(cat '.team/briefs/builder-issue-12.md')" 'Let CI be the proof'
 
 # A second tick sees the live claim and does not dispatch the same work.
 out=$(fbteam tick --no-plan)

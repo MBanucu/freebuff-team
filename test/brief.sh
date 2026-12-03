@@ -17,6 +17,15 @@ assert_contains "$AREA: result contract" "$out" 'state=done|blocked|failed'
 assert_contains "$AREA: no attribution" "$out" 'no `Co-Authored-By` trailer'
 assert_contains "$AREA: lease named" "$out" '90 minutes'
 
+# Issue #16: a brief that does not say to let CI prove the work tells an agent
+# to burn the phone on a suite CI already runs from the pushed branch.
+assert_contains "$AREA: four contract rules" "$out" 'Four things make that possible.'
+assert_contains "$AREA: the brief lets CI prove the work" "$out" \
+    '**4. Let CI be the proof.** Push your branch and read `gh pr checks <n>`.'
+assert_contains "$AREA: the CI rule names the result field" "$out" '`tests=`'
+assert_contains "$AREA: the CI rule rules out a whole suite" "$out" \
+    'Do not run a whole suite on this machine'
+
 out=$(fbteam brief reviewer pr/7)
 assert_contains "$AREA: reviewer charter" "$out" 'You are the reviewer'
 assert_contains "$AREA: review task" "$out" 'pr/7 is a pull request'

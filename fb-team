@@ -285,7 +285,7 @@ brief_footer() {
 ## The team contract
 
 You are one agent in a team that keeps working while a person is asleep.
-Three things make that possible.
+Four things make that possible.
 
 **1. Say who you are.** Every comment, review and commit message you write
 starts with this line, so a reader can tell your voice from a person's:
@@ -309,6 +309,11 @@ you did may be duplicated.
 the task `fb:blocked`, and stop; do not guess at a product decision. If you
 cannot finish inside the lease, post what you have, release the claim and let
 the next tick re-queue the task.
+
+**4. Let CI be the proof.** Push your branch and read `gh pr checks <n>`. Run
+only the single narrow test that covers the line you changed, and say so in
+`tests=`. Do not run a whole suite on this machine: the sessions on this phone
+share four cores, and a suite you ran twice proves what CI proves once.
 
 ## Safety
 
