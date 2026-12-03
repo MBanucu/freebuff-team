@@ -271,6 +271,17 @@ brief_refused() {
     return 1
 }
 
+# concurrent_refusal TEXT -> 0 when the supervisor's answer is the account's
+# concurrency overlay, a retryable refusal that clears in seconds. Used to
+# give it a short backoff and a retry instead of the full --backoff (issue #25).
+concurrent_refusal() {
+    case "${1-}" in
+        *'concurrent-session'*|*'session limit across CLI and Desktop'*|*'in use elsewhere'*|*'Take over to move it here'*|*'Take over to stop another session'*)
+            return 0 ;;
+    esac
+    return 1
+}
+
 # refusal_reason TEXT NAME -> the terminal reason, or nothing when a retry can
 # still fix it. NAME is the session name, which is also its branch and worktree.
 refusal_reason() {
@@ -437,6 +448,12 @@ dispatch() {
         LOOP_ATTEMPT_TASK=$obj
         LOOP_ATTEMPT_NAME=$name
         LOOP_ATTEMPT_MESSAGE=$(launch_message)
+        if [ "$retried" -eq 0 ] && concurrent_refusal "$LAUNCH_SAID"; then
+            retried=1
+            sleep "${FREEBUFF_CONCURRENT_BACKOFF:-30}"
+            say "dispatch=retry role=$role task=$obj name=$name reason=concurrent"
+            continue
+        fi
         if [ "$retried" -eq 0 ] && brief_refused "$LAUNCH_SAID"; then
             retried=1
             say "dispatch=retry role=$role task=$obj name=$name reason=brief-refused"
@@ -461,6 +478,9 @@ dispatch() {
         release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
     fi
     say "dispatch=no role=$role task=$obj name=$name retry=$retried"
+    if concurrent_refusal "$LAUNCH_SAID"; then
+        return 2
+    fi
     return 1
 }
 
@@ -523,6 +543,7 @@ launch() { # role issue name branch brief title base
 tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
+    local concurrent_refused=0 backoff_seconds=$BACKOFF
 
     gh_require
     repo=$(repo_slug)
@@ -559,9 +580,18 @@ tick_run() { # max_parallel lease_minutes
         n=${rest%%|*}
         queue=${rest#*|}
         [ "$queue" != "$rest" ] || queue=''
-        if dispatch "$role" "$kind" "$n" "$queue" "$lease"; then
+        rc=0
+        dispatch "$role" "$kind" "$n" "$queue" "$lease" || rc=$?
+        if [ "$rc" -eq 0 ]; then
             dispatched=$(( dispatched + 1 ))
             slots=$(( slots - 1 ))
+        elif [ "$rc" -eq 2 ]; then
+            # A concurrency refusal that exhausted its retry: the claim is
+            # already released and the task re-queued. Keep dispatching the
+            # next role instead of stalling the whole tick (issue #25).
+            concurrent_refused=1
+            refused=1
+            continue
         else
             refused=1
             break
@@ -572,9 +602,15 @@ tick_run() { # max_parallel lease_minutes
         # The window is what `run` will wait with --backoff, so the report names
         # it: a refusal and the next attempt belong on the same line.
         LOOP_TICK_STATE=backoff
-        LOOP_BACKOFF_SECONDS=$BACKOFF
-        LOOP_BACKOFF_UNTIL=$(iso_at $(( $(now) + BACKOFF )))
-        LOOP_BACKOFF_REASON=dispatch-refused
+        if [ "$concurrent_refused" = 1 ]; then
+            backoff_seconds=${FREEBUFF_CONCURRENT_BACKOFF:-30}
+            LOOP_BACKOFF_REASON=concurrent
+        else
+            backoff_seconds=$BACKOFF
+            LOOP_BACKOFF_REASON=dispatch-refused
+        fi
+        LOOP_BACKOFF_SECONDS=$backoff_seconds
+        LOOP_BACKOFF_UNTIL=$(iso_at $(( $(now) + backoff_seconds )))
     fi
     loop_write
     say "tick=ok repo=$repo live=$(( live + dispatched ))/$max dispatched=$dispatched"
