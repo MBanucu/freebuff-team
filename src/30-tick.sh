@@ -40,10 +40,6 @@ default_queue() {
     esac
 }
 
-log_issue() {
-    first_number issue "$LABEL_LOG"
-}
-
 paused() {
     [ -f "$TEAM_DIR/PAUSED" ]
 }
@@ -105,6 +101,10 @@ reconcile() {
             done <<<"$(numbers "$kind" "$LABEL_WIP:$role" 2>/dev/null || true)"
         done
     done
+    # A planner lease is local, so its own expiry is the release.
+    if [ "$DRY_RUN" = no ] && ! planner_busy; then
+        planner_release
+    fi
 }
 
 wip_count() {
@@ -130,8 +130,35 @@ starved() {
     [ -z "$(first_number pr "$LABEL_CHANGES")" ] || return 1
     [ -z "$(first_number pr "$LABEL_REVIEW")" ] || return 1
     [ -z "$(first_number pr "$LABEL_APPROVED")" ] || return 1
-    [ -z "$(numbers issue "$LABEL_WIP:planner" 2>/dev/null || true)" ] || return 1
+    planner_busy && return 1
     return 0
+}
+
+# The planner is the one role with no GitHub object to claim: its work is the
+# issues it is about to write, and those do not exist yet. A lease in the team
+# directory is what stops a second tick from starting a second planner while
+# the first is still reading; an expired lease is simply forgotten. It is the
+# only local state besides PAUSED, and it is named as such in the protocol.
+planner_lease() {
+    printf '%s/planner.lease' "$TEAM_DIR"
+}
+
+planner_hold() { # until name
+    mkdir -p "$TEAM_DIR"
+    printf 'until=%s\nname=%s\nat=%s\n' "$1" "$2" "$(iso)" >"$(planner_lease)"
+}
+
+planner_release() {
+    rm -f "$(planner_lease)"
+}
+
+planner_busy() {
+    local f until
+    f=$(planner_lease)
+    [ -f "$f" ] || return 1
+    until=$(sed -n 's/^until=//p' "$f" | head -1)
+    is_num "$until" || return 1
+    [ "$until" -gt "$(now)" ]
 }
 
 # next_task ROLE -> "kind|number|queue", or nothing. The delimiter is `|`
@@ -163,8 +190,7 @@ next_task() {
         planner)
             [ "$NO_PLAN" = yes ] && return 0
             starved || return 0
-            n=$(log_issue)
-            [ -z "$n" ] || printf 'issue|%s|-' "$n"
+            printf 'plan|0|-'
             ;;
     esac
     return 0
@@ -177,21 +203,35 @@ next_task() {
 # leaves a live session nobody can see and two ticks dispatching it.
 dispatch() {
     local role=$1 kind=$2 n=$3 queue=$4 lease=$5
-    local obj="$kind/$n" agent until name branch brief title
+    local obj agent until name branch brief title
     local base=$BASE push_to=''
 
     agent=$(agent_id "$role")
     until=$(( $(now) + lease * 60 ))
-    name="$role-$kind-$n"
-    branch="fb/$role/$kind-$n"
-    brief="$TEAM_DIR/briefs/$name.md"
-    title=$(title_of "$kind" "$n" 2>/dev/null || true)
-    [ -n "$title" ] || title="$obj"
-    push_to=$branch
-    if [ "$queue" = "$LABEL_CHANGES" ]; then
-        base=$(pr_head "$n" 2>/dev/null || true)
-        [ -n "$base" ] || base=$BASE
-        push_to="HEAD:$base"
+    if [ "$kind" = plan ]; then
+        # A planning round has no GitHub object: no label, no marker and
+        # nothing to release but its own lease. The vendor still needs a number
+        # for --issue, so the launch passes 0 with --no-gh: there is no issue to
+        # mirror and no label to move.
+        obj='plan'
+        name="planner-$(now)"
+        branch="fb/planner/$name"
+        brief="$TEAM_DIR/briefs/$name.md"
+        title='planning round: what moves the vision next'
+        push_to=$branch
+    else
+        obj="$kind/$n"
+        name="$role-$kind-$n"
+        branch="fb/$role/$kind-$n"
+        brief="$TEAM_DIR/briefs/$name.md"
+        title=$(title_of "$kind" "$n" 2>/dev/null || true)
+        [ -n "$title" ] || title="$obj"
+        push_to=$branch
+        if [ "$queue" = "$LABEL_CHANGES" ]; then
+            base=$(pr_head "$n" 2>/dev/null || true)
+            [ -n "$base" ] || base=$BASE
+            push_to="HEAD:$base"
+        fi
     fi
 
     if [ "$DRY_RUN" = yes ]; then
@@ -201,12 +241,20 @@ dispatch() {
 
     mkdir -p "$TEAM_DIR/briefs"
     render_brief "$role" "$obj" "$name" "$branch" "$agent" "$push_to" "$base" >"$brief"
-    claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
+    if [ "$kind" = plan ]; then
+        planner_hold "$until" "$name"
+    else
+        claim "$kind" "$n" "$role" "$queue" "$agent" "$until" "$lease"
+    fi
     if launch "$role" "$n" "$name" "$branch" "$brief" "$title" "$base"; then
         say "dispatch=ok role=$role task=$obj name=$name"
         return 0
     fi
-    release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
+    if [ "$kind" = plan ]; then
+        planner_release
+    else
+        release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
+    fi
     say "dispatch=no role=$role task=$obj name=$name"
     return 1
 }

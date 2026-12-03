@@ -26,9 +26,15 @@ out=$(fbteam brief integrator pr/7)
 assert_contains "$AREA: integrator charter" "$out" 'You are the integrator'
 assert_contains "$AREA: merge command" "$out" 'gh pr merge <number> --squash'
 
-out=$(fbteam brief planner issue/100)
+out=$(fbteam brief planner plan)
 assert_contains "$AREA: planner charter" "$out" 'You are the planner'
-assert_contains "$AREA: planner task" "$out" 'Your task is issue/100'
+assert_contains "$AREA: planner round" "$out" 'This is a planning round'
+assert_absent "$AREA: planner has no log issue" "$out" 'team log'
+assert_absent "$AREA: planner claims nothing" "$out" 'kind=claim'
+
+run_tool fbteam brief builder plan
+assert_eq "$AREA: plan belongs to the planner" "$RC" '1'
+assert_contains "$AREA: plan refusal says whose it is" "$OUT" "plan is the planner's round"
 
 out=$(fbteam brief builder 12)
 assert_contains "$AREA: bare number is an issue" "$out" 'issue/12 is yours'
@@ -46,7 +52,7 @@ assert_contains "$AREA: unknown role names the roles" "$OUT" 'roles: planner bui
 
 run_tool fbteam brief builder nonsense
 assert_eq "$AREA: bad task exits 1" "$RC" 1
-assert_contains "$AREA: bad task names the shape" "$OUT" 'issue/N or pr/N'
+assert_contains "$AREA: bad task names the shape" "$OUT" 'issue/N, pr/N, plan or N'
 
 # The charters are the roster: every role the tool dispatches has one, and each
 # names the labels it moves so the protocol has a single written home.

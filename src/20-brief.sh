@@ -205,16 +205,28 @@ cmd_brief() {
         esac
     done
     [ -n "$role" ] || die "brief: role is required (one of: $ROLES)"
-    [ -n "$obj" ] || die "brief: task is required (issue/12, pr/7 or 12)"
+    [ -n "$obj" ] || die "brief: task is required (issue/12, pr/7, plan or 12)"
     case $obj in
-        issue/*|pr/*) ;;
-        *[!0-9]*) die "brief: task must be issue/N or pr/N, not $obj" ;;
-        *) obj="issue/$obj" ;;
+        plan)
+            # A planning round has no number. `brief planner plan` previews the
+            # brief a tick renders for it, which is what keeps the charter's
+            # planner wording checkable.
+            [ "$role" = planner ] || die "brief: plan is the planner's round, not $role's"
+            name='planner-preview'
+            branch="fb/planner/$name"
+            ;;
+        *)
+            case $obj in
+                issue/*|pr/*) ;;
+                *[!0-9]*) die "brief: task must be issue/N, pr/N, plan or N, not $obj" ;;
+                *) obj="issue/$obj" ;;
+            esac
+            kind=${obj%%/*}
+            n=${obj#*/}
+            is_num "$n" || die "brief: task must be issue/N, pr/N, plan or N, not $obj"
+            name="$role-$kind-$n"
+            branch="fb/$role/$kind-$n"
+            ;;
     esac
-    kind=${obj%%/*}
-    n=${obj#*/}
-    is_num "$n" || die "brief: task must be issue/N or pr/N, not $obj"
-    name="$role-$kind-$n"
-    branch="fb/$role/$kind-$n"
     render_brief "$role" "$obj" "$name" "$branch" "$agent" "$branch" "$BASE"
 }

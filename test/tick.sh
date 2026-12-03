@@ -81,23 +81,34 @@ assert_absent "$AREA: no release" "$(comments_of issue 12)" 'kind=release'
 assert_eq "$AREA: no launch" "$(launches)" '0'
 
 # --- the planner runs only when the team is idle --------------------------
+# A planning round has no issue behind it: the output is the issues it writes,
+# so its claim is a local lease rather than a label and a marker.
 scene 'planner'
-make_issue 100 'Team log' fb:log
 out=$(fbteam tick)
-assert_contains "$AREA: planner dispatched" "$out" 'dispatch=ok role=planner task=issue/100 name=planner-issue-100'
+assert_contains "$AREA: planner dispatched" "$out" 'dispatch=ok role=planner task=plan name=planner-'
 assert_contains "$AREA: planner argv" "$(cat "$FAKE_DIR/supervisor.log")" \
-    '--issue 100 --name planner-issue-100 --branch fb/planner/issue-100 --base main'
-assert_contains "$AREA: planner claimed" "$(labels_of issue 100)" 'fb:wip:planner'
+    '--issue 0 --name planner-'
+assert_contains "$AREA: planner branch" "$(cat "$FAKE_DIR/supervisor.log")" \
+    '--branch fb/planner/planner-'
+assert_contains "$AREA: planner stays off github" "$(cat "$FAKE_DIR/supervisor.log")" '--no-gh'
+check "$AREA: planner lease written" test -f '.team/planner.lease'
+assert_absent "$AREA: planner labels nothing" "$out" 'fb:wip:planner'
+assert_eq "$AREA: planner created no object" "$(ls "$GH_STATE/issues" | wc -l | tr -d ' ')" '0'
+
+out=$(fbteam tick)
+assert_absent "$AREA: one planner at a time" "$out" 'role=planner'
+assert_eq "$AREA: no second planner launched" "$(launches)" '1'
 
 scene 'planner waits'
-make_issue 100 'Team log' fb:log
 make_issue 12 'Add the board' fb:ready
 out=$(fbteam tick)
 assert_contains "$AREA: builder first" "$out" 'role=builder task=issue/12'
 assert_absent "$AREA: no planner over a build" "$out" 'role=planner'
 
-run_tool fbteam tick --no-plan --max-parallel 1
-assert_eq "$AREA: --no-plan leaves the log alone" "$(labels_of issue 100)" 'fb:log'
+scene 'no plan'
+out=$(fbteam tick --no-plan)
+assert_absent "$AREA: --no-plan dispatches no planner" "$out" 'role=planner'
+assert_eq "$AREA: --no-plan launches nothing" "$(launches)" '0'
 
 # --- a pull request is the reviewer's task -------------------------------
 scene 'review'

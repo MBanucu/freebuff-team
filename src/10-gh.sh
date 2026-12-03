@@ -92,6 +92,7 @@ label_create() { # name colour description
 # The URL `gh issue create` prints, reduced to its last path segment. A real
 # gh answers https://github.com/OWNER/REPO/issues/12; the fake answers the
 # same shape, so both read the same way.
-iso_url() {
+iso_url() {  # unused since init stopped creating an issue; kept for a caller
+
     sed -n 's#.*/##p'
 }

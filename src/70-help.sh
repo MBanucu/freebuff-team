@@ -8,7 +8,7 @@ The repository is the organisation: an issue is a task, a label is a queue, a
 comment is a message, a pull request is a deliverable, VISION.md is the goal.
 
   $PROG init [--dry-run]
-        create the labels and the team log issue (idempotent)
+        create the queue labels (idempotent; creates no issue)
 
   $PROG tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N]
         one round: release expired leases, then claim and dispatch queued work
@@ -23,7 +23,7 @@ comment is a message, a pull request is a deliverable, VISION.md is the goal.
         status as Markdown, for BOARD.md
 
   $PROG brief ROLE TASK [--agent ID]
-        print the brief a role would receive (TASK is issue/12, pr/7 or 12)
+        print the brief a role would receive (TASK is issue/12, pr/7, plan, 12)
 
   $PROG ask [--role ROLE] [--base REF] [--dry-run] TEXT...
         start one session for a request with no issue behind it
@@ -61,7 +61,7 @@ EOF
 usage_for() {
     case $1 in
         init)
-            printf 'usage: %s init [--dry-run]\n\nCreate the label set in this repository and the "Team log" issue that the\nloop comments into. Both are idempotent: a second run reports what exists.\n' "$PROG"
+            printf 'usage: %s init [--dry-run]\n\nCreate the label set in this repository. Nothing else: the loop needs no\nissue of its own, because the tasks are the issues. Idempotent.\n' "$PROG"
             ;;
         tick)
             printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off.\n' "$PROG"
@@ -73,13 +73,13 @@ usage_for() {
             printf 'usage: %s status [--json|--markdown]\n\nRead the queues and leases and print them. Read-only, and the only command\nthat needs python3 (tools/board.py).\n' "$PROG"
             ;;
         brief)
-            printf 'usage: %s brief ROLE TASK [--agent ID]\n\nPrint the exact brief a dispatch would write. ROLE is one of: %s.\nTASK is issue/12, pr/7 or a bare issue number.\n' "$PROG" "$ROLES"
+            printf 'usage: %s brief ROLE TASK [--agent ID]\n\nPrint the exact brief a dispatch would write. ROLE is one of: %s.\nTASK is issue/12, pr/7, plan (the planner s round) or a bare issue number.\n' "$PROG" "$ROLES"
             ;;
         pause)
             printf 'usage: %s pause [reason]\n\nWrite %s/PAUSED. A tick on this machine then prints\n`tick=skipped reason=paused` and changes nothing. Sessions already running\nare not stopped.\n' "$PROG" "$TEAM_DIR"
             ;;
         resume)
-            printf 'usage: %s resume\n\nRemove %s/PAUSED and comment on the team log. The next tick\ndispatches from the queues again.\n' "$PROG" "$TEAM_DIR"
+            printf 'usage: %s resume\n\nRemove %s/PAUSED. The next tick dispatches from the queues\nagain.\n' "$PROG" "$TEAM_DIR"
             ;;
         board)
             printf 'usage: %s board > BOARD.md\n\nPrint the team board as Markdown. Needs python3.\n' "$PROG"
