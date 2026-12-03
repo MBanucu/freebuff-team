@@ -19,6 +19,8 @@ main() {
         board) cmd_board "$@" ;;
         pause) cmd_pause "$@" ;;
         resume) cmd_resume "$@" ;;
+        ask) cmd_ask "$@" ;;
+        send) cmd_send "$@" ;;
         help|-h|--help)
             if [ $# -eq 0 ]; then
                 usage

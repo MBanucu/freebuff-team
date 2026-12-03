@@ -106,4 +106,61 @@ assert_contains "$AREA: help is the command's" "$OUT" 'usage: fb-team tick'
 run_tool fbteam tick --max-parallel many
 assert_eq "$AREA: bad number exits 1" "$RC" '1'
 assert_contains "$AREA: bad number named" "$OUT" '--max-parallel needs a number'
+
+# --- ask: one session, no issue behind it ---------------------------------
+scene 'ask'
+make_issue 12 'Add the board' fb:ready
+run_tool fbteam ask
+assert_eq "$AREA: ask without a request exits 1" "$RC" '1'
+assert_contains "$AREA: ask names the missing request" "$OUT" 'a request is required'
+
+run_tool fbteam ask --role nonsense 'do a thing'
+assert_eq "$AREA: ask rejects an unknown role" "$RC" '1'
+assert_contains "$AREA: ask names the roles" "$OUT" 'unknown role: nonsense'
+
+out=$(fbteam ask --dry-run 'make the board show leases')
+assert_contains "$AREA: ask dry run plans a session" "$out" 'would-ask role=builder'
+assert_contains "$AREA: ask dry run names the branch" "$out" 'branch=fb/ask/ask-'
+assert_eq "$AREA: ask dry run launches nothing" "$(launches)" '0'
+assert_eq "$AREA: ask dry run labels nothing" "$(labels_of issue 12)" 'fb:ready'
+
+out=$(fbteam ask 'make the board show leases')
+assert_contains "$AREA: ask launches" "$out" 'ask=ok name=ask-'
+assert_eq "$AREA: ask launched one session" "$(launches)" '1'
+assert_contains "$AREA: ask uses the issue sentinel" "$(cat "$FAKE_DIR/supervisor.log")" '--issue 0'
+assert_contains "$AREA: ask stays off github" "$(cat "$FAKE_DIR/supervisor.log")" '--no-gh'
+assert_eq "$AREA: ask did not touch the queue" "$(labels_of issue 12)" 'fb:ready'
+assert_absent "$AREA: ask comments nowhere" "$(comments_of issue 12)" 'fb-team:v1'
+brief=$(ls .team/briefs/ask-*.md | head -1)
+assert_contains "$AREA: brief carries the request" "$(cat "$brief")" 'make the board show leases'
+assert_contains "$AREA: brief says nothing is labelled" "$(cat "$brief")" 'nothing is labelled'
+assert_absent "$AREA: brief is not a claim" "$(cat "$brief")" 'kind=claim'
+assert_absent "$AREA: brief expects no queue move" "$(cat "$brief")" 'fb:ready'
+
+FAKE_SUPERVISOR_REFUSE=strike
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam ask 'another request'
+assert_eq "$AREA: a refused ask exits 2" "$RC" '2'
+assert_contains "$AREA: a refused ask says so" "$OUT" 'ask=no name=ask-'
+unset FAKE_SUPERVISOR_REFUSE
+
+# --- send: a follow-up to a live session ----------------------------------
+scene 'send'
+run_tool fbteam send
+assert_eq "$AREA: send without a name exits 1" "$RC" '1'
+run_tool fbteam send ask-1
+assert_eq "$AREA: send without a message exits 1" "$RC" '1'
+run_tool fbteam send ask-1 'also update the docs'
+assert_eq "$AREA: send exits 0" "$RC" '0'
+assert_eq "$AREA: send passes name and text" \
+    "$(tail -1 "$FAKE_DIR/supervisor.log")" 'send ask-1 -- also update the docs'
+run_tool fbteam send ask-1 -- '-a line that starts with a dash'
+assert_contains "$AREA: send keeps a leading dash" \
+    "$(tail -1 "$FAKE_DIR/supervisor.log")" '-a line that starts with a dash'
+FB_TEAM_SUPERVISOR="$TMP/bin/absent-supervisor"
+export FB_TEAM_SUPERVISOR
+run_tool fbteam send ask-1 'text'
+assert_eq "$AREA: send without a supervisor exits 1" "$RC" '1'
+assert_contains "$AREA: send names the missing supervisor" "$OUT" 'supervisor=missing'
+unset FB_TEAM_SUPERVISOR
 finish

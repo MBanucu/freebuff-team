@@ -25,6 +25,12 @@ comment is a message, a pull request is a deliverable, VISION.md is the goal.
   $PROG brief ROLE TASK [--agent ID]
         print the brief a role would receive (TASK is issue/12, pr/7 or 12)
 
+  $PROG ask [--role ROLE] [--base REF] [--dry-run] TEXT...
+        start one session for a request with no issue behind it
+
+  $PROG send NAME TEXT...
+        type a follow-up into a live session (the supervisor's send)
+
   $PROG pause [reason]
   $PROG resume
         stop or restart dispatching on this machine; nothing in flight is killed
@@ -77,6 +83,12 @@ usage_for() {
             ;;
         board)
             printf 'usage: %s board > BOARD.md\n\nPrint the team board as Markdown. Needs python3.\n' "$PROG"
+            ;;
+        ask)
+            printf 'usage: %s ask [--role ROLE] [--base REF] [--dry-run] TEXT...\n\nStart one session whose whole brief is TEXT: no issue, no claim, no label.\nROLE defaults to builder. Nothing is queued, so nothing is released when the\nsession ends; the name it prints is what `%s send` steers.\n' "$PROG" "$PROG"
+            ;;
+        send)
+            printf 'usage: %s send NAME TEXT...\n\nType a follow-up into a live session, through the supervisor. NAME is what\nthe tick or `%s ask` printed (builder-issue-12, ask-1764...). Text that\nstarts with a dash goes after --.\n' "$PROG" "$PROG"
             ;;
         *)
             printf '%s: no help for %s (try %s help)\n' "$PROG" "$1" "$PROG" >&2
