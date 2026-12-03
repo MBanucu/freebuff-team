@@ -51,6 +51,37 @@ paused() {
     [ -f "$TEAM_DIR/PAUSED" ]
 }
 
+# A vendor strike is not a task failure: the next brief from that role reads
+# like the one that drew it and would draw another. The role pauses until the
+# strike's reset (the next UTC midnight the vendor names) instead of retrying
+# into the same sentence (#21).
+role_pause_file() {
+    printf '%s/paused-role-%s' "$TEAM_DIR" "$1"
+}
+
+role_pause() { # role -> the reset epoch, written to .team/paused-role-ROLE
+    local role=$1 until
+    until=$(( ( $(now) / 86400 + 1 ) * 86400 ))
+    mkdir -p "$TEAM_DIR"
+    printf 'until=%s\nat=%s\n' "$until" "$(iso)" >"$(role_pause_file "$role")"
+    printf '%s' "$until"
+}
+
+role_pause_until() { # role -> the epoch the pause ends, or nothing
+    sed -n 's/^until=//p' "$(role_pause_file "$1")" 2>/dev/null | head -1
+}
+
+role_paused() { # role -> 0 while the role is paused, clearing an expired file
+    local role=$1 until
+    until=$(role_pause_until "$role")
+    [ -n "$until" ] || return 1
+    if ! is_num "$until" || [ "$until" -le "$(now)" ]; then
+        rm -f "$(role_pause_file "$role")"
+        return 1
+    fi
+    return 0
+}
+
 claim() { # kind n role queue agent until minutes
     local kind=$1 n=$2 role=$3 queue=$4 agent=$5 until=$6 minutes=$7
     local obj="$kind/$n"
@@ -193,7 +224,7 @@ iso_at() { # epoch -> the UTC timestamp iso() prints for the same instant
 # in one `mv`. A reader sees the previous tick or this one, never half of each.
 loop_write() {
     local file="$TEAM_DIR/loop.json" tmp="$TEAM_DIR/loop.json.$$"
-    local tick backoff='' attempt='' last_ok=''
+    local tick backoff='' attempt='' last_ok='' pause=''
 
     # --dry-run promises to change nothing, and a report is a change.
     [ "$DRY_RUN" = no ] || return 0
@@ -212,13 +243,17 @@ loop_write() {
             "$(json_str "$LOOP_ATTEMPT_NAME")" "$(json_str "$LOOP_ATTEMPT_RESULT")" \
             "$(json_str "$LOOP_ATTEMPT_REASON")" "$(json_str "$LOOP_ATTEMPT_MESSAGE")")
     fi
+    if [ -n "$LOOP_PAUSE_ROLE" ]; then
+        pause=$(printf ', "paused": {"role": "%s", "until": "%s"}' \
+            "$(json_str "$LOOP_PAUSE_ROLE")" "$(json_str "$(iso_at "$LOOP_PAUSE_UNTIL")")")
+    fi
     if [ -n "$LOOP_OK_AT" ]; then
         last_ok=$(printf ', "last_ok": {"at": "%s", "role": "%s", "task": "%s", "result": "%s"}' \
             "$(json_str "$LOOP_OK_AT")" "$(json_str "$LOOP_OK_ROLE")" \
             "$(json_str "$LOOP_OK_TASK")" "$(json_str "$LOOP_OK_RESULT")")
     fi
-    printf '{"v": 1, "pid": %s, "started": "%s", "tick": %s%s%s%s}\n' \
-        "$LOOP_PID" "$(json_str "$LOOP_STARTED")" "$tick" "$backoff" "$attempt" "$last_ok" \
+    printf '{"v": 1, "pid": %s, "started": "%s", "tick": %s%s%s%s%s}\n' \
+        "$LOOP_PID" "$(json_str "$LOOP_STARTED")" "$tick" "$backoff" "$attempt" "$last_ok" "$pause" \
         >"$tmp" && mv -f -- "$tmp" "$file" || {
         rm -f -- "$tmp"
         note "loop=unwritten file=$file"
@@ -265,7 +300,10 @@ missing_tool() { # text
 # of one it was already sent. Nothing reached the session, so the dispatch may
 # try once more with a new generation; it is never the task's fault.
 brief_refused() {
+    # A real strike also says "scripted or automated use"; the reset sentence
+    # is what tells the two apart, and a strike is never retried.
     case $1 in
+        *'counts as strike'*|*'Strikes reset'*|*'strike 1 today'*) return 1 ;;
         *'brief-refused'*|*'already refused'*|*'scripted or automated'*) return 0 ;;
     esac
     return 1
@@ -277,6 +315,17 @@ brief_refused() {
 concurrent_refusal() {
     case "${1-}" in
         *'concurrent-session'*|*'session limit across CLI and Desktop'*|*'in use elsewhere'*|*'Take over to move it here'*|*'Take over to stop another session'*)
+            return 0 ;;
+    esac
+    return 1
+}
+
+# scripted_refusal TEXT -> 0 when the vendor answered with a usage-policy
+# strike. Retrying is what turns one strike into several, so the role pauses
+# instead of the task being released into the same queue (#21).
+scripted_refusal() {
+    case "${1-}" in
+        *'counts as strike'*|*'Strikes reset'*|*'strike 1 today'*)
             return 0 ;;
     esac
     return 1
@@ -314,6 +363,8 @@ blocked_hint() {
             printf '%s' "remove the leftover worktree, or launch the session with the supervisor's --force"
             ;;
         missing-tool) printf '%s' 'install the missing tool on this machine' ;;
+        vendor-strike)
+            printf '%s' "wait for the strike to reset (the role is paused until then)" ;;
         *) printf '%s' 'read the refusal above and unblock the task when it is fixed' ;;
     esac
 }
@@ -462,7 +513,13 @@ dispatch() {
         break
     done
     # A planning round has no object to block, so it only ever releases.
-    [ "$kind" = plan ] || reason=$(refusal_reason "$LAUNCH_SAID" "$name")
+    if scripted_refusal "$LAUNCH_SAID"; then
+        LOOP_PAUSE_ROLE=$role
+        LOOP_PAUSE_UNTIL=$(role_pause "$role")
+        [ "$kind" = plan ] || reason=vendor-strike
+    fi
+    [ "$kind" = plan ] || [ -n "${reason:-}" ] ||
+        reason=$(refusal_reason "$LAUNCH_SAID" "$name")
     if [ -n "$reason" ]; then
         LOOP_ATTEMPT_RESULT=blocked
         LOOP_ATTEMPT_REASON=$reason
@@ -587,6 +644,8 @@ tick_run() { # max_parallel lease_minutes
     LOOP_TICK_STATE=ok
     LOOP_DISPATCHED=0
     LOOP_BACKOFF_REASON=''
+    LOOP_PAUSE_ROLE=''
+    LOOP_PAUSE_UNTIL=''
     if paused; then
         LOOP_TICK_STATE=skipped
         loop_write
@@ -606,6 +665,7 @@ tick_run() { # max_parallel lease_minutes
     # reviewer and a builder instead of two reviews. A planner is still the
     # last resort: it runs only when nobody else is working.
     for role in "${order[@]}"; do
+        role_paused "$role" && continue
         if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
             continue
         fi
@@ -615,7 +675,9 @@ tick_run() { # max_parallel lease_minutes
         progress=0
         for role in "${active_roles[@]}"; do
             [ "$slots" -gt 0 ] || break
-            # A planner never shares a round with a working role.
+            # A paused role (a vendor strike) and a planner never share a
+            # round with the other roles.
+            role_paused "$role" && continue
             if [ "$role" = planner ] && [ $(( live + dispatched )) -gt 0 ]; then
                 continue
             fi

@@ -35,6 +35,21 @@ out=$(fbteam brief integrator pr/7)
 assert_contains "$AREA: integrator charter" "$out" 'You are the integrator'
 assert_contains "$AREA: merge command" "$out" 'gh pr merge <number> --squash'
 
+# Every dispatch names its work, branch, minute and round, and opens with a
+# sentence that differs by role and by round, so three reviewer briefs are not
+# one message repeated (#21).
+out_build=$(fbteam brief builder pr/7)
+assert_contains "$AREA: the brief names its dispatch" "$out_build" '## This dispatch'
+assert_contains "$AREA: the dispatch names the work" "$out_build" 'Work `pr/7` on `fb/builder/pr-7`'
+assert_contains "$AREA: a change round says so" "$out_build" 'Round: change'
+assert_contains "$AREA: a change round opens differently" "$out_build" \
+    'Continue the pull request on its existing branch.'
+out_review=$(fbteam brief reviewer pr/8)
+assert_contains "$AREA: a review round says so" "$out_review" 'Round: review'
+assert_contains "$AREA: a review opens differently" "$out_review" \
+    'Read this pull request as its reviewer.'
+assert_contains "$AREA: a new task says first" "$(fbteam brief builder issue/9)" 'Round: first'
+
 out=$(fbteam brief planner plan)
 assert_contains "$AREA: planner charter" "$out" 'You are the planner'
 assert_contains "$AREA: planner round" "$out" 'This is a planning round'

@@ -140,6 +140,23 @@ else
     printf '  skip tick: no python3 (status)\n' >&2
 fi
 
+# --- a vendor strike blocks the task and pauses the role (#21) -------------
+scene 'strike pauses the role'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='rejected as scripted or automated use; Strikes reset at midnight'
+export FAKE_SUPERVISOR_REFUSE
+out=$(fbteam tick --no-plan)
+unset FAKE_SUPERVISOR_REFUSE
+assert_contains "$AREA: the strike blocks the task" "$out" \
+    'dispatch=blocked role=builder task=issue/12 name=builder-issue-12 reason=vendor-strike'
+assert_contains "$AREA: the task is blocked, not re-queued" "$(labels_of issue 12)" 'fb:blocked'
+check "$AREA: the role pause is written" test -f '.team/paused-role-builder'
+assert_contains "$AREA: the pause names its reset" "$(cat '.team/paused-role-builder')" 'until='
+make_issue 13 'Second build' fb:ready
+out=$(fbteam tick --no-plan)
+assert_contains "$AREA: the paused role dispatches nothing" "$out" 'dispatched=0'
+assert_eq "$AREA: the second task waits" "$(labels_of issue 13)" 'fb:ready'
+
 # --- an approved pull request outranks a queued issue ---------------------
 scene 'priority'
 make_pr 7 'Board renderer' fb:approved

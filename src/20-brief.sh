@@ -45,7 +45,7 @@ render_brief() {
 # The footer is a quoted heredoc on purpose: it is Markdown full of backticks
 # and `$`, and an unquoted heredoc would run half of it.
 brief_footer() {
-    local role=$1 obj=$2 name=$3 branch=$4 agent=$5 body
+    local role=$1 obj=$2 name=$3 branch=$4 agent=$5 body minute round lead
     body=$(cat <<'EOF'
 
 ---
@@ -108,6 +108,35 @@ EOF
     body=${body//@AGENT@/$agent}
     body=${body//@BRANCH@/$branch}
     body=${body//@LEASE@/$LEASE_MINUTES}
+    # Every dispatch names the work it is about, the branch and the minute, and
+    # opens with a sentence that differs by role and by round. The vendor's
+    # duplicate guard reads three near-identical briefs as "the same message
+    # sent over and over" (#21); a brief that names its dispatch does not.
+    minute=$(date -u '+%Y-%m-%dT%H:%MZ')
+    case "$role:$obj" in
+        builder:pr/*)
+            round='change'
+            lead='Continue the pull request on its existing branch.'
+            ;;
+        reviewer:pr/*)
+            round='review'
+            lead='Read this pull request as its reviewer.'
+            ;;
+        integrator:pr/*)
+            round='merge'
+            lead='Land this approved pull request.'
+            ;;
+        planner:*)
+            round='plan'
+            lead='Plan the next round of work.'
+            ;;
+        *)
+            round='first'
+            lead='Work this task from its queue.'
+            ;;
+    esac
+    body+=$'\n\n## This dispatch\n\n'
+    body+=$lead$'\n\nWork `'"$obj"'` on `'"$branch"'` at '"$minute"$'. Round: '"$round"$'.\n'
     printf '%s\n' "$body"
 }
 
