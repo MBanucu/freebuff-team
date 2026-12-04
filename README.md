@@ -146,7 +146,11 @@ would-dispatch role=builder task=issue/12 name=builder-issue-12 branch=fb/builde
 `run` backs off differently from a normal interval on purpose: a refused launch
 (vendor strike, hours, launch gap, missing supervisor) sleeps `--backoff`
 seconds (default 900) rather than `--interval`, because retrying inside the
-vendor's window is how a refusal becomes a strike.
+vendor's window is how a refusal becomes a strike. A vendor **policy** refusal
+is the one exception: when the brief itself is rejected as work handed over by
+another agent, every role's next brief has the same shape, so the loop writes
+`.team/PAUSED` and stops with `run=stopped reason=vendor-policy` instead of
+re-sending it.
 
 Pausing is a local file, `.team/PAUSED`, not a GitHub label: the loop is
 single-machine by design (see [Limitations](#limitations)), and a pause should

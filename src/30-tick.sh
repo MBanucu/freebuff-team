@@ -396,6 +396,17 @@ concurrent_refusal() {
     return 1
 }
 
+# policy_refusal TEXT -> 0 when the vendor refused the brief itself as work
+# handed over by another agent. That is the shape of every role's brief, so no
+# other role's retry reads differently: the machine pauses and the loop stops
+# instead of backing off into the same sentence (#40).
+policy_refusal() {
+    case "${1-}" in
+        *'usage policy'*|*'Driven by another agent'*|*'handed over by another agent'*) return 0 ;;
+    esac
+    return 1
+}
+
 # scripted_refusal TEXT -> 0 when the vendor answered with a usage-policy
 # strike. Retrying is what turns one strike into several, so the role pauses
 # instead of the task being released into the same queue (#21).
@@ -589,6 +600,18 @@ dispatch() {
         fi
         break
     done
+    if policy_refusal "$LAUNCH_SAID"; then
+        LOOP_ATTEMPT_RESULT=paused
+        LOOP_ATTEMPT_REASON=vendor-policy
+        cmd_pause "vendor-policy: ${LOOP_ATTEMPT_MESSAGE:-the vendor refused the brief}"
+        if [ "$kind" = plan ]; then
+            planner_release
+        else
+            release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
+        fi
+        say "dispatch=paused role=$role task=$obj name=$name reason=vendor-policy"
+        return 3
+    fi
     # A planning round has no object to block, so it only ever releases.
     if scripted_refusal "$LAUNCH_SAID"; then
         LOOP_PAUSE_ROLE=$role
@@ -711,7 +734,7 @@ refresh_main() {
 tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
-    local concurrent_refused=0 backoff_seconds=$BACKOFF
+    local concurrent_refused=0 policy_halt=0 backoff_seconds=$BACKOFF
     local roles_done='' progress=1 gap_notes='' wait
     local -a order=(integrator reviewer builder planner) active_roles=()
 
@@ -801,6 +824,12 @@ tick_run() { # max_parallel lease_minutes
                 concurrent_refused=1
                 refused=1
                 continue
+            elif [ "$rc" -eq 3 ]; then
+                # The vendor refused the brief's shape, which no other role's
+                # brief changes and the next tick would send again (#40).
+                policy_halt=1
+                refused=1
+                break 2
             else
                 refused=1
                 break 2
@@ -808,6 +837,12 @@ tick_run() { # max_parallel lease_minutes
         done
     done
     LOOP_DISPATCHED=$dispatched
+    if [ "$policy_halt" = 1 ]; then
+        LOOP_TICK_STATE=paused
+        loop_write
+        say "tick=paused repo=$repo live=$live/$max dispatched=$dispatched reason=vendor-policy"
+        return 3
+    fi
     if [ "$refused" -ne 0 ]; then
         # The window is what `run` will wait with --backoff, so the report names
         # it: a refusal and the next attempt belong on the same line.

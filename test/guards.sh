@@ -69,6 +69,40 @@ assert_contains "$AREA: the report carries the attempt" "$(cat .team/loop.json)"
     '"message": "refusing to launch: strike"'
 unset FAKE_SUPERVISOR_REFUSE
 
+# --- a vendor policy refusal stops the machine (#40) ----------------------
+# The sentence names the brief's shape (a job handed over by another agent),
+# which no other role's brief changes. The task is not at fault, so it stays
+# queued; the machine is what stops.
+scene 'vendor policy'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='Freebuff did not send this message to the model. It breaks the usage policy (Driven by another agent)'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam tick --no-plan
+unset FAKE_SUPERVISOR_REFUSE
+assert_eq "$AREA: a policy refusal is its own exit" "$RC" '3'
+assert_contains "$AREA: the dispatch is paused" "$OUT" \
+    'dispatch=paused role=builder task=issue/12 name=builder-issue-12 reason=vendor-policy'
+assert_contains "$AREA: the tick says it paused" "$OUT" 'tick=paused repo='
+assert_contains "$AREA: the task stays queued" "$(labels_of issue 12)" 'fb:ready'
+assert_absent "$AREA: the task is not blocked" "$(labels_of issue 12)" 'fb:blocked'
+check "$AREA: the machine is paused" test -f '.team/PAUSED'
+assert_contains "$AREA: the pause quotes the vendor" "$(cat '.team/PAUSED')" 'usage policy'
+assert_contains "$AREA: the report is paused" "$(cat .team/loop.json)" '"state": "paused"'
+assert_contains "$AREA: the report names the reason" "$(cat .team/loop.json)" '"reason": "vendor-policy"'
+run_tool fbteam tick --no-plan
+assert_contains "$AREA: the next tick skips" "$OUT" 'tick=skipped reason=paused'
+
+# --- the loop stops on a policy refusal instead of backing off ------------
+scene 'policy refusal stops the run'
+make_issue 12 'Add the board' fb:ready
+FAKE_SUPERVISOR_REFUSE='it breaks the usage policy (Driven by another agent)'
+export FAKE_SUPERVISOR_REFUSE
+run_tool fbteam run --max-ticks 3 --interval 1 --backoff 1 --no-plan
+unset FAKE_SUPERVISOR_REFUSE
+assert_eq "$AREA: a policy refusal stops the run" "$RC" '3'
+assert_contains "$AREA: the run says why it stopped" "$OUT" 'run=stopped reason=vendor-policy ticks=1'
+assert_absent "$AREA: the run does not run to the tick cap" "$OUT" 'run=done'
+
 # --- a missing supervisor is a failed tick, not a stuck claim -------------
 scene 'missing supervisor'
 make_issue 12 'Add the board' fb:ready

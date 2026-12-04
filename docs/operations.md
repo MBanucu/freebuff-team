@@ -66,6 +66,10 @@ Freebuff's hours, model prices and the automated-use detector are the vendor's.
 The team inherits them and only ever backs off:
 
 - a refused launch exits the tick with 2; `run` sleeps `--backoff` (900 s);
+- a vendor **policy** refusal (the brief is rejected as work handed over by
+  another agent) is the exception: the tick writes `PAUSED` and exits 3, and
+  `run` stops with `run=stopped reason=vendor-policy`, because the next brief
+  from any role reads the same way;
 - the supervisor's own launch gap (600 s by default) refuses a burst of launches
   even when the team asks for them;
 - `FB_TEAM_AUTO_STOP=1` and the supervisor's `--keep-warm`/`gc` decide whether a
