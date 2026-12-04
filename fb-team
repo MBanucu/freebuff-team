@@ -944,6 +944,17 @@ concurrent_refusal() {
     return 1
 }
 
+# policy_refusal TEXT -> 0 when the vendor refused the brief itself as work
+# handed over by another agent. That is the shape of every role's brief, so no
+# other role's retry reads differently: the machine pauses and the loop stops
+# instead of backing off into the same sentence (#40).
+policy_refusal() {
+    case "${1-}" in
+        *'usage policy'*|*'Driven by another agent'*|*'handed over by another agent'*) return 0 ;;
+    esac
+    return 1
+}
+
 # scripted_refusal TEXT -> 0 when the vendor answered with a usage-policy
 # strike. Retrying is what turns one strike into several, so the role pauses
 # instead of the task being released into the same queue (#21).
@@ -1137,6 +1148,18 @@ dispatch() {
         fi
         break
     done
+    if policy_refusal "$LAUNCH_SAID"; then
+        LOOP_ATTEMPT_RESULT=paused
+        LOOP_ATTEMPT_REASON=vendor-policy
+        cmd_pause "vendor-policy: ${LOOP_ATTEMPT_MESSAGE:-the vendor refused the brief}"
+        if [ "$kind" = plan ]; then
+            planner_release
+        else
+            release_claim "$kind" "$n" "$role" launch-failed "$queue" "$agent"
+        fi
+        say "dispatch=paused role=$role task=$obj name=$name reason=vendor-policy"
+        return 3
+    fi
     # A planning round has no object to block, so it only ever releases.
     if scripted_refusal "$LAUNCH_SAID"; then
         LOOP_PAUSE_ROLE=$role
@@ -1259,7 +1282,7 @@ refresh_main() {
 tick_run() { # max_parallel lease_minutes
     local max=$1 lease=$2
     local repo live slots role task kind n queue dispatched=0 refused=0 rest
-    local concurrent_refused=0 backoff_seconds=$BACKOFF
+    local concurrent_refused=0 policy_halt=0 backoff_seconds=$BACKOFF
     local roles_done='' progress=1 gap_notes='' wait
     local -a order=(integrator reviewer builder planner) active_roles=()
 
@@ -1349,6 +1372,12 @@ tick_run() { # max_parallel lease_minutes
                 concurrent_refused=1
                 refused=1
                 continue
+            elif [ "$rc" -eq 3 ]; then
+                # The vendor refused the brief's shape, which no other role's
+                # brief changes and the next tick would send again (#40).
+                policy_halt=1
+                refused=1
+                break 2
             else
                 refused=1
                 break 2
@@ -1356,6 +1385,12 @@ tick_run() { # max_parallel lease_minutes
         done
     done
     LOOP_DISPATCHED=$dispatched
+    if [ "$policy_halt" = 1 ]; then
+        LOOP_TICK_STATE=paused
+        loop_write
+        say "tick=paused repo=$repo live=$live/$max dispatched=$dispatched reason=vendor-policy"
+        return 3
+    fi
     if [ "$refused" -ne 0 ]; then
         # The window is what `run` will wait with --backoff, so the report names
         # it: a refusal and the next attempt belong on the same line.
@@ -1478,6 +1513,13 @@ cmd_run() {
         rc=0
         cmd_tick "${tick_args[@]}" || rc=$?
         ticks=$(( ticks + 1 ))
+        if [ "$rc" -eq 3 ]; then
+            # A vendor policy refusal rejected the brief's shape, not the task,
+            # and every role's next brief has that shape: another interval
+            # would only re-send a sentence the vendor has already read (#40).
+            say "run=stopped reason=vendor-policy ticks=$ticks"
+            exit 3
+        fi
         if [ -n "$max_ticks" ] && [ "$ticks" -ge "$max_ticks" ]; then
             break
         fi
@@ -1750,7 +1792,7 @@ usage_for() {
             printf 'usage: %s tick [--dry-run] [--no-plan] [--max-parallel N] [--lease-minutes N] [--gap ROLE=SECONDS] [--roles DIR]\n\nRelease expired leases, then dispatch up to the free slots, integrator first\nand planner last. --dry-run prints the same decisions without a label, a\ncomment or a session. --no-plan leaves the planner role off. --gap spaces a\nrole\x27s dispatches: the reviewer waits 1800 s by default, because three\nreviewer briefs in fifteen minutes were refused as one message sent over and\nover, and a role whose last dispatch is younger than its gap waits for the\nnext tick (the line says gap=ROLE wait=NS). --model hands a role\x27s launch to\nthe supervisor as --model NAME: the vendor allows one concurrent session per\nmodel, so putting roles on different models is what makes them parallel. A\nrole with no entry keeps the client\x27s own default, and the dispatch line\nnames the model it used.\n' "$PROG"
             ;;
         run)
-            printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\n' "$PROG"
+            printf 'usage: %s run [--interval S] [--max-ticks N] [--backoff S] [tick flags]\n\nTick forever. Ctrl-C stops between ticks. A tick that could not launch a\nsession (the vendor refused, the supervisor is missing) sleeps --backoff\nseconds instead of --interval, so a refusal is not retried in a tight loop.\nA vendor policy refusal (the brief reads as work handed over by another\nagent) is the exception: every role\x27s brief has that shape, so the loop\nwrites PAUSED and stops with run=stopped reason=vendor-policy.\n' "$PROG"
             ;;
         status)
             printf 'usage: %s status [--json|--markdown]\n\nRead the queues, the leases and the loop s last report (.team/loop.json) and\nprint them. One `loop ...` line says what the last tick did and why; with no\nreport it reads `loop state=not-running`. Read-only, and the only command\nthat needs python3 (tools/board.py).\n' "$PROG"

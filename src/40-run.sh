@@ -61,6 +61,13 @@ cmd_run() {
         rc=0
         cmd_tick "${tick_args[@]}" || rc=$?
         ticks=$(( ticks + 1 ))
+        if [ "$rc" -eq 3 ]; then
+            # A vendor policy refusal rejected the brief's shape, not the task,
+            # and every role's next brief has that shape: another interval
+            # would only re-send a sentence the vendor has already read (#40).
+            say "run=stopped reason=vendor-policy ticks=$ticks"
+            exit 3
+        fi
         if [ -n "$max_ticks" ] && [ "$ticks" -ge "$max_ticks" ]; then
             break
         fi
